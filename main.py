@@ -12,6 +12,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from strategy_engine import StrategyConfig, find_breakout_retest, public_defaults
+from projectx_readonly import ProjectXReadOnly, ProjectXError
 
 BASE=Path(__file__).parent
 DB=os.getenv('DATABASE_PATH','trade_ai.db')
@@ -21,6 +22,34 @@ SCAN_SECONDS=max(30,int(os.getenv('SCAN_SECONDS','60')))
 VAPID_PUBLIC=os.getenv('VAPID_PUBLIC_KEY','')
 VAPID_PRIVATE=os.getenv('VAPID_PRIVATE_KEY','')
 VAPID_EMAIL=os.getenv('VAPID_CLAIMS_EMAIL','mailto:admin@example.com')
+PX_CLIENT=None
+
+
+def projectx_client():
+    global PX_CLIENT
+    if not os.getenv('PROJECTX_USERNAME') or not os.getenv('PROJECTX_API_KEY'):
+        return None
+    if PX_CLIENT is None:
+        PX_CLIENT=ProjectXReadOnly(live=False)
+        PX_CLIENT.login()
+    return PX_CLIENT
+
+
+def get_projectx_ym_history():
+    client=projectx_client()
+    if client is None:
+        return None, None
+    contracts=client.search_ym_contracts()
+    active=[c for c in contracts if c.get('activeContract') and str(c.get('name','')).startswith('YM')]
+    if len(active)!=1:
+        raise ProjectXError(f'Expected exactly one active YM mini contract; found {len(active)}. Refusing ambiguous contract selection.')
+    contract=active[0]
+    bars=client.retrieve_5m_bars(contract['id'],limit=500)
+    if not bars:
+        raise ProjectXError('ProjectX returned no completed YM 5-minute bars.')
+    frame=pd.DataFrame([{'Open':float(b['o']),'High':float(b['h']),'Low':float(b['l']),'Close':float(b['c']),'Volume':float(b.get('v',0))} for b in bars],
+                       index=pd.to_datetime([b['t'] for b in bars],utc=True))
+    return frame.sort_index(), contract
 
 
 def db():
@@ -134,7 +163,10 @@ def health(): return {'ok':True,'symbols':SYMBOLS,'intervals':INTERVALS,'push_co
 @app.get('/api/candles')
 def candles(symbol:str='SPY',interval:str='15m'):
     try:
-        df=get_history(symbol,interval)
+        if symbol=='YM=F' and interval=='5m' and projectx_client() is not None:
+            df, _ = get_projectx_ym_history()
+        else:
+            df=get_history(symbol,interval)
         if df.empty: return {'candles':[],'stops':[],'error':'No completed candles returned by Yahoo Finance for this symbol/interval.'}
         _,stops=utbot(df)
         data=[{'time':int(i.timestamp()),'open':float(r.Open),'high':float(r.High),'low':float(r.Low),'close':float(r.Close)} for i,r in df.tail(500).iterrows()]
@@ -157,13 +189,22 @@ async def subscribe(request:Request):
 def ym_strategy():
     """Read-only YM breakout/retest analysis from completed 5-minute candles."""
     try:
-        df = get_history('YM=F', '5m')
-        if df.empty:
-            return {'status': 'UNAVAILABLE', 'reason': 'No completed YM 5-minute candles returned by the current data provider.', 'execution_enabled': False}
+        projectx = projectx_client()
+        if projectx is not None:
+            df, contract = get_projectx_ym_history()
+            source = 'ProjectX TopstepX API · simulated data'
+        else:
+            df = get_history('YM=F', '5m')
+            contract = None
+            source = 'Yahoo Finance · delayed/coverage not guaranteed'
+        if df is None or df.empty:
+            return {'status': 'UNAVAILABLE', 'reason': 'No completed YM 5-minute candles returned by the configured data provider.', 'execution_enabled': False}
         bars = [{'open': float(r.Open), 'high': float(r.High), 'low': float(r.Low), 'close': float(r.Close)}
                 for _, r in df.tail(250).iterrows()]
         result = find_breakout_retest(bars, StrategyConfig(symbol='YM', timeframe='5m'))
-        result['data_source'] = 'Yahoo Finance (delayed/coverage not guaranteed)'
+        result['data_source'] = source
+        if contract:
+            result['contract'] = {'name': contract.get('name'), 'id': contract.get('id'), 'tickSize': contract.get('tickSize'), 'tickValue': contract.get('tickValue')}
         result['execution_enabled'] = False
         return result
     except Exception as exc:
@@ -173,3 +214,16 @@ def ym_strategy():
 @app.get('/api/strategy/config')
 def strategy_config():
     return public_defaults()
+
+
+@app.get('/api/projectx/status')
+def projectx_status():
+    """Local read-only connection check; never returns credentials or session tokens."""
+    if not os.getenv('PROJECTX_USERNAME') or not os.getenv('PROJECTX_API_KEY'):
+        return {'configured': False, 'message': 'ProjectX credentials are not configured on this computer.'}
+    try:
+        client=projectx_client()
+        data=client.connection_check()
+        return {'configured': True, **data}
+    except Exception as exc:
+        return {'configured': True, 'authenticated': False, 'error': str(exc)}
