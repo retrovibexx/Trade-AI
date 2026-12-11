@@ -13,6 +13,9 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from strategy_engine import StrategyConfig, find_breakout_retest, public_defaults
 from projectx_readonly import ProjectXReadOnly, ProjectXError
+from dotenv import load_dotenv
+
+load_dotenv()  # Load local .env; .env is gitignored and must never be committed.
 
 BASE=Path(__file__).parent
 DB=os.getenv('DATABASE_PATH','trade_ai.db')
