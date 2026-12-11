@@ -41,3 +41,27 @@ pip install -r requirements.txt
 uvicorn main:app --reload
 
 Open http://127.0.0.1:8000.
+
+
+## YM Breakout + Retest development mode
+
+The repository now includes `strategy_engine.py`, a deterministic, signal-only YM breakout/retest engine:
+- Uses confirmed swing highs/lows as levels.
+- Requires a completed candle close beyond the level.
+- Waits for a retest, a hold, a directional rejection candle, and a later break of that candle's high/low.
+- Marks invalid retests as failed and extended confirmations as missed rather than chasing.
+- Calculates YM size using $5 per index point per contract and a user-defined risk budget.
+- Includes fail-closed Topstep Combine guard checks for fresh account balance, live MLL floor, unrealized P&L, daily loss, trade count, consecutive losses, consistency, open orders/positions, and the 3:08 PM CT entry cutoff.
+
+Read-only endpoints:
+- `GET /api/strategy/ym` — analyzes completed 5-minute YM candles.
+- `GET /api/strategy/config` — returns current strategy and risk defaults.
+
+**Important limitations:** The strategy endpoint currently uses Yahoo Finance's `YM=F` data, which is not a guaranteed real-time execution feed. This endpoint is for development and visual review only. No broker adapter, ProjectX authentication, order placement, order cancellation, or live account-state synchronization is connected. The UI explicitly reports execution as disabled. Do not use these signals to place live trades.
+
+The standard $50K Topstep Trading Combine defaults are documented as $3,000 profit target, $2,000 trailing Maximum Loss Limit, 55% consistency target, and 5 minis maximum. Product-specific parameters can differ. The bot's daily loss, trade count, consecutive-loss, and per-trade risk settings are stricter personal guardrails, not Topstep's universal rule set. Before enabling any execution, configure the exact account's current rules and test in a Topstep Practice account.
+
+Run unit tests with:
+```bash
+python -m unittest discover -s tests
+```
