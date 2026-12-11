@@ -11,6 +11,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+from strategy_engine import StrategyConfig, find_breakout_retest, public_defaults
 
 BASE=Path(__file__).parent
 DB=os.getenv('DATABASE_PATH','trade_ai.db')
@@ -150,3 +151,25 @@ async def subscribe(request:Request):
     data=await request.json(); endpoint=data.get('endpoint')
     if not endpoint: raise HTTPException(400,'Invalid push subscription')
     con=db(); con.execute('INSERT OR REPLACE INTO subscriptions(endpoint,data) VALUES (?,?)',(endpoint,json.dumps(data))); con.commit(); con.close(); return {'ok':True}
+
+
+@app.get('/api/strategy/ym')
+def ym_strategy():
+    """Read-only YM breakout/retest analysis from completed 5-minute candles."""
+    try:
+        df = get_history('YM=F', '5m')
+        if df.empty:
+            return {'status': 'UNAVAILABLE', 'reason': 'No completed YM 5-minute candles returned by the current data provider.', 'execution_enabled': False}
+        bars = [{'open': float(r.Open), 'high': float(r.High), 'low': float(r.Low), 'close': float(r.Close)}
+                for _, r in df.tail(250).iterrows()]
+        result = find_breakout_retest(bars, StrategyConfig(symbol='YM', timeframe='5m'))
+        result['data_source'] = 'Yahoo Finance (delayed/coverage not guaranteed)'
+        result['execution_enabled'] = False
+        return result
+    except Exception as exc:
+        raise HTTPException(502, f'YM strategy analysis unavailable: {exc}')
+
+
+@app.get('/api/strategy/config')
+def strategy_config():
+    return public_defaults()
