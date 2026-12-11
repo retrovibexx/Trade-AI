@@ -123,17 +123,25 @@ def find_breakout_retest(bars: List[Dict[str, Any]], cfg: Optional[StrategyConfi
             b = bars[j]
             touched = (float(b["low"]) <= level + cfg.retest_tolerance_points and
                        float(b["high"]) >= level - cfg.retest_tolerance_points)
-            held = float(b["close"]) > level if side == "LONG" else float(b["close"]) < level
             if touched:
                 retest_i = j
-                if held and _candle_rejection(b, side, cfg):
-                    rejection_i = j
+                held = float(b["close"]) > level if side == "LONG" else float(b["close"]) < level
+                if not held:
+                    return {"status": "FAILED", "side": side, "level": level,
+                            "reason": "Retest closed back through the breakout level; setup invalidated."}
+                # Allow the retest candle or the immediately following candle to show rejection.
+                for k in range(j, min(last_i + 1, j + 3)):
+                    candidate = bars[k]
+                    candidate_holds = float(candidate["close"]) > level if side == "LONG" else float(candidate["close"]) < level
+                    if candidate_holds and _candle_rejection(candidate, side, cfg):
+                        rejection_i = k
+                        break
                 break
         if retest_i is None:
             continue
         if rejection_i is None:
             return {"status": "WAIT", "side": side, "level": level,
-                    "reason": "Level was retested, but the candle did not confirm rejection. Setup is not actionable."}
+                    "reason": "Level was retested and held, but no rejection candle has confirmed yet."}
 
         rejection = bars[rejection_i]
         trigger = float(rejection["high"] if side == "LONG" else rejection["low"])
