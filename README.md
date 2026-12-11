@@ -82,3 +82,9 @@ Official setup references:
 - TopstepX API access: https://help.topstep.com/en/articles/11187768-topstepx-api-access
 - ProjectX authentication: https://gateway.docs.projectx.com/docs/getting-started/authenticate/authenticate-api-key/
 - ProjectX historical bars: https://gateway.docs.projectx.com/docs/api-reference/market-data/retrieve-bars/
+
+## YM historical backtest (simulation only)
+
+The dashboard includes a **Run 60-day backtest** control. It evaluates the completed 5-minute YM breakout/retest candles and reports trade count, win rate, gross/net P&L, estimated round-turn costs, and trade-close drawdown. The simulation enters at the confirmed signal candle close, assumes the stop is hit first when a later candle touches both stop and target, and marks any open trade to the final candle close. Slippage is not modeled, so results can be optimistic. Yahoo Finance 5-minute history may be delayed or incomplete; this is research data, not an execution feed.
+
+The backtest does not place orders. Keep testing in simulation and use a Topstep Practice account for any future API market-data checks. No live execution is implemented or enabled.
