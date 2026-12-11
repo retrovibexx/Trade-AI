@@ -48,7 +48,7 @@ def get_projectx_ym_history():
     if len(active)!=1:
         raise ProjectXError(f'Expected exactly one active YM mini contract; found {len(active)}. Refusing ambiguous contract selection.')
     contract=active[0]
-    bars=client.retrieve_5m_bars(contract['id'],limit=500)
+    bars=client.retrieve_5m_bars(contract['id'],limit=2000)
     if not bars:
         raise ProjectXError('ProjectX returned no completed YM 5-minute bars.')
     frame=pd.DataFrame([{'Open':float(b['o']),'High':float(b['h']),'Low':float(b['l']),'Close':float(b['c']),'Volume':float(b.get('v',0))} for b in bars],
