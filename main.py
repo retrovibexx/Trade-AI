@@ -12,6 +12,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from strategy_engine import StrategyConfig, find_breakout_retest, public_defaults
+from backtest_engine import run_ym_backtest
 from projectx_readonly import ProjectXReadOnly, ProjectXError
 from dotenv import load_dotenv
 
@@ -230,3 +231,28 @@ def projectx_status():
         return {'configured': True, **data}
     except Exception as exc:
         return {'configured': True, 'authenticated': False, 'error': str(exc)}
+
+
+@app.get('/api/backtest/ym')
+def ym_backtest(days: int = 60):
+    """Historical YM breakout/retest backtest. Simulation only; no order routes."""
+    if days < 5 or days > 730:
+        raise HTTPException(400, 'days must be between 5 and 730')
+    try:
+        if projectx_client() is not None:
+            df, _ = get_projectx_ym_history()
+            source = 'ProjectX TopstepX API · simulated data'
+        else:
+            df = get_history('YM=F', '5m', period='60d' if days <= 60 else '730d')
+            source = 'Yahoo Finance · delayed/coverage not guaranteed'
+        if df is None or df.empty:
+            return {'status': 'UNAVAILABLE', 'reason': 'No completed YM candles available.', 'execution_enabled': False}
+        df = df.tail(min(days * 78, 10000))
+        bars = [{'time': int(i.timestamp()), 'open': float(r.Open), 'high': float(r.High),
+                 'low': float(r.Low), 'close': float(r.Close)} for i, r in df.iterrows()]
+        result = run_ym_backtest(bars, StrategyConfig(symbol='YM', timeframe='5m'))
+        result['data_source'] = source
+        result['execution_enabled'] = False
+        return result
+    except Exception as exc:
+        raise HTTPException(502, f'YM backtest unavailable: {exc}')
