@@ -65,3 +65,20 @@ Run unit tests with:
 ```bash
 python -m unittest discover -s tests
 ```
+
+
+## ProjectX / TopstepX data connection (local computer only)
+
+A read-only adapter is included in `projectx_readonly.py`. It supports API-key login, active account discovery, active YM contract lookup, and completed 5-minute historical bars. It deliberately has no order-placement method.
+
+1. Subscribe to TopstepX API Access if you choose to use it.
+2. On your personal computer, set `PROJECTX_USERNAME` to your TopstepX platform username (not email) and `PROJECTX_API_KEY` to your API key.
+3. Run the adapter locally from a trusted environment. Do not paste the key into chat, commit it to GitHub, or put it in Render environment variables.
+4. Use a Practice account for all initial API and strategy testing.
+
+The API session token lasts 24 hours. The adapter uses the simulated data subscription by default (`live=False`). Account selection and contract rollover must be explicitly verified before any later execution work. The adapter is read-only by design.
+
+Official setup references:
+- TopstepX API access: https://help.topstep.com/en/articles/11187768-topstepx-api-access
+- ProjectX authentication: https://gateway.docs.projectx.com/docs/getting-started/authenticate/authenticate-api-key/
+- ProjectX historical bars: https://gateway.docs.projectx.com/docs/api-reference/market-data/retrieve-bars/
