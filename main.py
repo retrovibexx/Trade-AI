@@ -236,14 +236,14 @@ def projectx_status():
 @app.get('/api/backtest/ym')
 def ym_backtest(days: int = 60):
     """Historical YM breakout/retest backtest. Simulation only; no order routes."""
-    if days < 5 or days > 730:
-        raise HTTPException(400, 'days must be between 5 and 730')
+    if days < 5 or days > 60:
+        raise HTTPException(400, 'days must be between 5 and 60; 5-minute Yahoo history is limited')
     try:
         if projectx_client() is not None:
             df, _ = get_projectx_ym_history()
             source = 'ProjectX TopstepX API · simulated data'
         else:
-            df = get_history('YM=F', '5m', period='60d' if days <= 60 else '730d')
+            df = get_history('YM=F', '5m', period='60d')
             source = 'Yahoo Finance · delayed/coverage not guaranteed'
         if df is None or df.empty:
             return {'status': 'UNAVAILABLE', 'reason': 'No completed YM candles available.', 'execution_enabled': False}
