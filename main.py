@@ -266,7 +266,7 @@ def candles(symbol:str='SPY',interval:str='15m'):
             df=get_history(symbol,interval)
         if df.empty: return {'candles':[],'stops':[],'error':'No completed candles returned by Yahoo Finance for this symbol/interval.'}
         _,stops=utbot(df) if symbol != 'BTC-USD' else ([],[])
-        data=[{'time':int(i.timestamp()),'open':float(r.Open),'high':float(r.High),'low':float(r.Low),'close':float(r.Close)} for i,r in df.tail(500).iterrows()]
+        data=[{'time':int(i.timestamp()),'open':float(r.Open),'high':float(r.High),'low':float(r.Low),'close':float(r.Close),'volume':float(r.Volume) if pd.notna(r.Volume) else 0.0} for i,r in df.tail(500).iterrows()]
         return {'candles':data,'stops':[x for x in stops if x['time']>=data[0]['time']]}
     except Exception as exc: raise HTTPException(502,str(exc))
 @app.get('/api/signals')
@@ -382,7 +382,7 @@ def bitcoin_position():
     else:
         # Opposing confirmed breakout/retest warns the trader; it does not close anything.
         try:
-            signal_interval=interval if interval in ('1h','4h','1d') else '4h'
+            signal_interval=interval if interval in ('15m','1h','4h','1d') else '4h'
             signal_df=get_history('BTC-USD',signal_interval)
             opposing=analyze_btc_spot(signal_df,signal_interval) if signal_df is not None and not signal_df.empty else {'status':'WAIT'}
             opposite_confirmed=(side=='LONG' and opposing.get('status')=='SHORT') or (side=='SHORT' and opposing.get('status')=='BUY')
@@ -581,8 +581,8 @@ def train_bitcoin_news_model():
 
 @app.get('/api/bitcoin/analysis')
 def bitcoin_analysis(interval: str = '4h'):
-    if interval not in ('1h','4h','1d'):
-        raise HTTPException(400, 'Bitcoin swing intervals are 1h, 4h, or 1d.')
+    if interval not in ('15m','1h','4h','1d'):
+        raise HTTPException(400, 'Bitcoin intervals are 15m, 1h, 4h, or 1d.')
     try:
         df = get_history('BTC-USD', interval)
         if df.empty:
