@@ -1,12 +1,22 @@
 """Streamlit edition of Trade-AI. Reuses the same signal, data, news and position engines."""
 import asyncio
 import json
+import os
 import time
 from datetime import datetime, timezone
 
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
+
+# Streamlit Community Cloud secrets are exposed through st.secrets, while the
+# shared Trade-AI engines read configuration from environment variables.
+try:
+    for secret_name, secret_value in st.secrets.items():
+        if isinstance(secret_value, (str, int, float)):
+            os.environ.setdefault(secret_name, str(secret_value))
+except Exception:
+    pass
 
 import main as core
 from btc_spot_engine import analyze_btc_spot
@@ -75,6 +85,14 @@ def scan_once():
             found.append({"time":sig["time"],"interval":interval,"side":side,"close":sig["close"],"details":details})
         except Exception as exc:
             print("Streamlit BTC scan failed",interval,exc)
+    if time.time()-st.session_state.get("last_news_refresh",0) >= 900:
+        try:
+            core.update_news_outcomes()
+            core.ingest_bitcoin_news(limit=8)
+            core.update_news_outcomes()
+            st.session_state.last_news_refresh=time.time()
+        except Exception as exc:
+            print("Streamlit scheduled news refresh failed",exc)
     try:
         p=core.bitcoin_position()
         if p.get("open"):
