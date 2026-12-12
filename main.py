@@ -297,14 +297,14 @@ async def scan_loop():
                         analysis=analyze_btc_spot(df, interval)
                         if analysis.get('status') in ('BUY','SHORT'):
                             sig={'side':analysis['status'],'time':int(df.index[-1].timestamp()),'close':float(df['Close'].iloc[-1])}
-                            freshness={'15m':1800,'1h':7200,'4h':28800,'1d':172800}.get(interval,28800)
+                            freshness={'15m':1200,'1h':4200,'4h':15600,'1d':93600}.get(interval,28800)
                             if int(time.time())-sig['time'] <= freshness and store_signal(symbol,interval,sig):
                                 if sig['side']=='BUY':
                                     details="Entry {:.2f}, SL {:.2f}, TP1 {:.2f}, TP2 {:.2f}".format(analysis['entry'],analysis['stop_loss'],analysis['take_profit_1'],analysis['take_profit_2'])
                                 else:
                                     details="Confirmed bearish breakdown/retest short setup. Entry {:.2f}, SL {:.2f}, TP1 {:.2f}, TP2 {:.2f}".format(analysis['entry'],analysis['stop_loss'],analysis['take_profit_1'],analysis['take_profit_2'])
-                                send_push({'title':('LONG' if sig['side']=='BUY' else 'SHORT')+' · BTC/USD','body':interval+': '+details,'tag':symbol+'-'+interval+'-'+str(sig['time']),'url':'/?symbol=BTC-USD&interval='+interval})
-                                send_email_alert(('LONG' if sig['side']=='BUY' else 'SHORT')+' · Bitcoin ('+interval+')', details+'\n\n'+analysis.get('reason','')+'\n\nTrade-AI is signal-only; no order was placed.')
+                                send_push({'title':('BUY' if sig['side']=='BUY' else 'SELL')+' · BTC/USD','body':interval+': '+details,'tag':symbol+'-'+interval+'-'+str(sig['time']),'url':'/?symbol=BTC-USD&interval='+interval})
+                                send_email_alert(('BUY' if sig['side']=='BUY' else 'SELL')+' · Bitcoin ('+interval+')', details+'\n\n'+analysis.get('reason','')+'\n\nTrade-AI is signal-only; no order was placed.')
                     else:
                         signals,_=utbot(df)
                         if signals:
@@ -706,9 +706,9 @@ def bitcoin_analysis(interval: str = '4h'):
     try:
         df = get_history('BTC-USD', interval)
         if df.empty:
-            return {'status':'UNAVAILABLE','reason':'No completed BTC/USD candles returned by Yahoo Finance.','execution_enabled':False}
+            return {'status':'UNAVAILABLE','reason':'No completed BTC/USD candles returned by Coinbase.','execution_enabled':False}
         result = analyze_btc_spot(df, interval)
-        result['data_source'] = 'Yahoo Finance BTC-USD; delayed or incomplete data is possible'
+        result['data_source'] = 'Coinbase Exchange BTC-USD candles'
         # Candle index is its opening time. Report age from the expected close,
         # and suppress actionable signals when the provider is too far behind.
         durations = {'15m': 900, '1h': 3600, '4h': 14400, '1d': 86400}
