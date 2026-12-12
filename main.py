@@ -59,7 +59,12 @@ def get_projectx_ym_history():
 
 
 def db():
-    con=sqlite3.connect(DB); con.execute('CREATE TABLE IF NOT EXISTS signals (symbol TEXT, interval TEXT, side TEXT, candle_time INTEGER, close REAL, created_at INTEGER, PRIMARY KEY(symbol,interval,candle_time))'); con.execute('CREATE TABLE IF NOT EXISTS subscriptions (endpoint TEXT PRIMARY KEY, data TEXT NOT NULL)'); con.commit(); return con
+    con=sqlite3.connect(DB)
+    con.execute('CREATE TABLE IF NOT EXISTS signals (symbol TEXT, interval TEXT, side TEXT, candle_time INTEGER, close REAL, created_at INTEGER, PRIMARY KEY(symbol,interval,candle_time))')
+    con.execute('CREATE TABLE IF NOT EXISTS subscriptions (endpoint TEXT PRIMARY KEY, data TEXT NOT NULL)')
+    con.execute('CREATE TABLE IF NOT EXISTS btc_position (id INTEGER PRIMARY KEY CHECK(id=1), side TEXT NOT NULL, entry REAL NOT NULL, stop REAL, tp1 REAL, tp2 REAL, interval TEXT, opened_at INTEGER NOT NULL, status TEXT NOT NULL)')
+    con.commit()
+    return con
 
 
 def get_history(symbol:str, interval:str, period:Optional[str]=None):
@@ -167,16 +172,16 @@ async def scan_loop():
                     df=await asyncio.to_thread(get_history,symbol,interval)
                     if symbol == 'BTC-USD':
                         analysis=analyze_btc_spot(df, interval)
-                        if analysis.get('status') in ('BUY','SELL'):
+                        if analysis.get('status') in ('BUY','SHORT'):
                             sig={'side':analysis['status'],'time':int(df.index[-1].timestamp()),'close':float(df['Close'].iloc[-1])}
                             freshness={'1h':7200,'4h':28800,'1d':172800}.get(interval,28800)
                             if int(time.time())-sig['time'] <= freshness and store_signal(symbol,interval,sig):
                                 if sig['side']=='BUY':
                                     details="Entry {:.2f}, SL {:.2f}, TP1 {:.2f}, TP2 {:.2f}".format(analysis['entry'],analysis['stop_loss'],analysis['take_profit_1'],analysis['take_profit_2'])
                                 else:
-                                    details="Support breakdown near {:.2f}; review spot exposure.".format(analysis['support'])
-                                send_push({'title':sig['side']+' · BTC/USD','body':interval+': '+details,'tag':symbol+'-'+interval+'-'+str(sig['time']),'url':'/?symbol=BTC-USD&interval='+interval})
-                                send_email_alert(sig['side']+' · Bitcoin spot ('+interval+')', details+'\n\n'+analysis.get('reason','')+'\n\nTrade-AI is signal-only; no order was placed.')
+                                    details="Confirmed bearish breakdown/retest short setup. Entry {:.2f}, SL {:.2f}, TP1 {:.2f}, TP2 {:.2f}".format(analysis['entry'],analysis['stop_loss'],analysis['take_profit_1'],analysis['take_profit_2'])
+                                send_push({'title':('LONG' if sig['side']=='BUY' else 'SHORT')+' · BTC/USD','body':interval+': '+details,'tag':symbol+'-'+interval+'-'+str(sig['time']),'url':'/?symbol=BTC-USD&interval='+interval})
+                                send_email_alert(('LONG' if sig['side']=='BUY' else 'SHORT')+' · Bitcoin ('+interval+')', details+'\n\n'+analysis.get('reason','')+'\n\nTrade-AI is signal-only; no order was placed.')
                     else:
                         signals,_=utbot(df)
                         if signals:
@@ -296,6 +301,111 @@ def ym_backtest(days: int = 60):
         return result
     except Exception as exc:
         raise HTTPException(502, f'YM backtest unavailable: {exc}')
+
+
+
+@app.get('/api/bitcoin/position')
+def bitcoin_position():
+    con=db()
+    row=con.execute("SELECT side,entry,stop,tp1,tp2,interval,opened_at,status FROM btc_position WHERE id=1").fetchone()
+    con.close()
+    if not row or row[7] != 'OPEN':
+        return {'open':False}
+    side,entry,stop,tp1,tp2,interval,opened_at,status=row
+    try:
+        hourly=get_history('BTC-USD','1h',period='5d')
+        price=float(hourly['Close'].iloc[-1]) if not hourly.empty else entry
+    except Exception:
+        price=entry
+    pnl_pct=((price-entry)/entry*100) if side=='LONG' else ((entry-price)/entry*100)
+    alert='HOLD'
+    reason='Position is open. Continue monitoring the planned stop and targets.'
+    if stop is not None and ((side=='LONG' and price<=stop) or (side=='SHORT' and price>=stop)):
+        alert='EXIT'
+        reason='Price has reached or crossed your recorded stop-loss level.'
+    elif tp2 is not None and ((side=='LONG' and price>=tp2) or (side=='SHORT' and price<=tp2)):
+        alert='EXIT'
+        reason='Price has reached your recorded second take-profit level. Review closing the position.'
+    elif tp1 is not None and ((side=='LONG' and price>=tp1) or (side=='SHORT' and price<=tp1)):
+        alert='CAUTION'
+        reason='First take-profit reached. Consider your planned partial-profit or stop-management rules.'
+    elif stop is not None and abs(price-stop)/price <= 0.01:
+        alert='CAUTION'
+        reason='Price is within 1% of your recorded stop-loss.'
+    return {'open':True,'side':side,'entry':entry,'stop_loss':stop,'take_profit_1':tp1,'take_profit_2':tp2,
+            'interval':interval,'opened_at':opened_at,'price':round(price,2),'pnl_pct':round(pnl_pct,2),
+            'alert':alert,'reason':reason,'execution_enabled':False}
+
+
+@app.post('/api/bitcoin/position')
+def open_bitcoin_position(payload: BTCPositionInput):
+    side=payload.side.upper()
+    if side not in ('LONG','SHORT'):
+        raise HTTPException(400,'side must be LONG or SHORT')
+    if payload.entry <= 0:
+        raise HTTPException(400,'entry must be greater than zero')
+    if side=='LONG':
+        if payload.stop_loss is not None and payload.stop_loss >= payload.entry:
+            raise HTTPException(400,'For a LONG, stop loss must be below entry.')
+        if payload.take_profit_1 is not None and payload.take_profit_1 <= payload.entry:
+            raise HTTPException(400,'For a LONG, take profit must be above entry.')
+    else:
+        if payload.stop_loss is not None and payload.stop_loss <= payload.entry:
+            raise HTTPException(400,'For a SHORT, stop loss must be above entry.')
+        if payload.take_profit_1 is not None and payload.take_profit_1 >= payload.entry:
+            raise HTTPException(400,'For a SHORT, take profit must be below entry.')
+    con=db()
+    con.execute("INSERT OR REPLACE INTO btc_position(id,side,entry,stop,tp1,tp2,interval,opened_at,status) VALUES(1,?,?,?,?,?,?,?,'OPEN')",
+                (side,payload.entry,payload.stop_loss,payload.take_profit_1,payload.take_profit_2,payload.interval,int(time.time())))
+    con.commit()
+    con.close()
+    return {'ok':True,'message':'Position recorded. Trade-AI will monitor it; no order was placed.'}
+
+
+@app.post('/api/bitcoin/position/close')
+def close_bitcoin_position():
+    con=db()
+    con.execute("UPDATE btc_position SET status='CLOSED' WHERE id=1 AND status='OPEN'")
+    con.commit()
+    con.close()
+    return {'ok':True,'message':'Position tracking closed. This does not close an exchange position.'}
+
+
+@app.get('/api/bitcoin/news')
+def bitcoin_news():
+    import urllib.request, xml.etree.ElementTree as ET, re
+    feeds=[
+        ('CoinDesk','https://www.coindesk.com/arc/outboundfeeds/rss/'),
+        ('Cointelegraph','https://cointelegraph.com/rss'),
+        ('Bitcoin Magazine','https://bitcoinmagazine.com/.rss/full/')
+    ]
+    items=[]
+    for source,url in feeds:
+        try:
+            req=urllib.request.Request(url,headers={'User-Agent':'TradeAI/1.0'})
+            with urllib.request.urlopen(req,timeout=8) as response:
+                root=ET.fromstring(response.read())
+            for node in root.findall('.//item')[:15]:
+                title=(node.findtext('title') or '').strip()
+                link=(node.findtext('link') or '').strip()
+                description=re.sub('<[^>]+>',' ',node.findtext('description') or '').strip()
+                pub=(node.findtext('pubDate') or '').strip()
+                if not title: continue
+                text_blob=(title+' '+description).lower()
+                positive=('etf inflow','approval','adoption','reserve','buying','bullish','record high','surge','institutional demand','accumulation')
+                negative=('hack','exploit','lawsuit','ban','outflow','liquidation','crash','bearish','bankruptcy','selloff','fraud','sec rejects')
+                pos=sum(term in text_blob for term in positive)
+                neg=sum(term in text_blob for term in negative)
+                sentiment='BULLISH' if pos>neg else 'BEARISH' if neg>pos else 'NEUTRAL'
+                items.append({'title':title,'link':link,'source':source,'published':pub,'sentiment':sentiment,
+                              'summary':description[:260]})
+        except Exception as exc:
+            print('News feed unavailable',source,exc)
+    unique={}
+    for item in items:
+        unique[item['link'] or item['title']]=item
+    ordered=sorted(unique.values(),key=lambda x:x.get('published',''),reverse=True)[:25]
+    return {'items':ordered,'count':len(ordered),'classification':'Keyword-based headline tagging, not verified causal analysis.'}
 
 
 @app.get('/api/bitcoin/analysis')
