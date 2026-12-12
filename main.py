@@ -12,6 +12,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from strategy_engine import StrategyConfig, find_breakout_retest, public_defaults
+from btc_spot_engine import analyze_btc_spot
 from backtest_engine import run_ym_backtest
 from projectx_readonly import ProjectXReadOnly, ProjectXError
 from dotenv import load_dotenv
@@ -138,12 +139,24 @@ async def scan_loop():
             for interval in INTERVALS:
                 try:
                     df=await asyncio.to_thread(get_history,symbol,interval)
-                    signals,_=utbot(df)
-                    if signals:
-                        sig=signals[-1]
-                        freshness={'15m':1800,'1h':7200,'4h':28800,'1d':172800}.get(interval,7200)
-                        if int(time.time())-sig['time'] <= freshness and store_signal(symbol,interval,sig):
-                            send_push({'title':f"{sig['side']} · {symbol}",'body':f"{interval} candle closed at {sig['close']:.5f}. UT Bot + EMA/RSI confirmation.",'tag':f"{symbol}-{interval}-{sig['time']}",'url':f"/?symbol={symbol}&interval={interval}"})
+                    if symbol == 'BTC-USD':
+                        analysis=analyze_btc_spot(df, interval)
+                        if analysis.get('status') in ('BUY','SELL'):
+                            sig={'side':analysis['status'],'time':int(df.index[-1].timestamp()),'close':float(df['Close'].iloc[-1])}
+                            freshness={'1h':7200,'4h':28800,'1d':172800}.get(interval,28800)
+                            if int(time.time())-sig['time'] <= freshness and store_signal(symbol,interval,sig):
+                                if sig['side']=='BUY':
+                                    details="Entry {:.2f}, SL {:.2f}, TP1 {:.2f}, TP2 {:.2f}".format(analysis['entry'],analysis['stop_loss'],analysis['take_profit_1'],analysis['take_profit_2'])
+                                else:
+                                    details="Support breakdown near {:.2f}; review spot exposure.".format(analysis['support'])
+                                send_push({'title':sig['side']+' · BTC/USD','body':interval+': '+details,'tag':symbol+'-'+interval+'-'+str(sig['time']),'url':'/?symbol=BTC-USD&interval='+interval})
+                    else:
+                        signals,_=utbot(df)
+                        if signals:
+                            sig=signals[-1]
+                            freshness={'15m':1800,'1h':7200,'4h':28800,'1d':172800}.get(interval,7200)
+                            if int(time.time())-sig['time'] <= freshness and store_signal(symbol,interval,sig):
+                                send_push({'title':f"{sig['side']} · {symbol}",'body':f"{interval} candle closed at {sig['close']:.5f}. UT Bot + EMA/RSI confirmation.",'tag':f"{symbol}-{interval}-{sig['time']}",'url':f"/?symbol={symbol}&interval={interval}"})
                 except Exception as exc: print(f'Scan failed {symbol} {interval}:',exc)
         await asyncio.sleep(SCAN_SECONDS)
 
@@ -172,7 +185,7 @@ def candles(symbol:str='SPY',interval:str='15m'):
         else:
             df=get_history(symbol,interval)
         if df.empty: return {'candles':[],'stops':[],'error':'No completed candles returned by Yahoo Finance for this symbol/interval.'}
-        _,stops=utbot(df)
+        _,stops=utbot(df) if symbol != 'BTC-USD' else ([],[])
         data=[{'time':int(i.timestamp()),'open':float(r.Open),'high':float(r.High),'low':float(r.Low),'close':float(r.Close)} for i,r in df.tail(500).iterrows()]
         return {'candles':data,'stops':[x for x in stops if x['time']>=data[0]['time']]}
     except Exception as exc: raise HTTPException(502,str(exc))
@@ -256,3 +269,74 @@ def ym_backtest(days: int = 60):
         return result
     except Exception as exc:
         raise HTTPException(502, f'YM backtest unavailable: {exc}')
+
+
+@app.get('/api/bitcoin/analysis')
+def bitcoin_analysis(interval: str = '4h'):
+    if interval not in ('1h','4h','1d'):
+        raise HTTPException(400, 'Bitcoin swing intervals are 1h, 4h, or 1d.')
+    try:
+        df = get_history('BTC-USD', interval)
+        if df.empty:
+            return {'status':'UNAVAILABLE','reason':'No completed BTC/USD candles returned by Yahoo Finance.','execution_enabled':False}
+        result = analyze_btc_spot(df, interval)
+        result['data_source'] = 'Yahoo Finance BTC-USD; delayed or incomplete data is possible'
+        result['last_candle_time'] = int(df.index[-1].timestamp())
+        return result
+    except Exception as exc:
+        raise HTTPException(502, f'Bitcoin analysis unavailable: {exc}')
+
+
+@app.get('/api/bitcoin/market')
+def bitcoin_market():
+    try:
+        df = get_history('BTC-USD', '1d', period='1y')
+        if df.empty:
+            raise ValueError('No completed BTC daily candles returned.')
+        close = df['Close']
+        latest = float(close.iloc[-1])
+        prev = float(close.iloc[-2])
+        change_24h = (latest / prev - 1) * 100 if prev else 0
+        week_ago = float(close.iloc[-8]) if len(close) >= 8 else prev
+        month_ago = float(close.iloc[-31]) if len(close) >= 31 else prev
+        delta=close.diff()
+        gains=delta.clip(lower=0).ewm(alpha=1/14,adjust=False,min_periods=14).mean()
+        losses=(-delta.clip(upper=0)).ewm(alpha=1/14,adjust=False,min_periods=14).mean()
+        rs=gains/losses.replace(0,float('nan'))
+        rsi=100-(100/(1+rs))
+        result = {'symbol':'BTC-USD','price':round(latest,2),'change_24h_pct':round(change_24h,2),
+                  'change_7d_pct':round((latest/week_ago-1)*100,2) if week_ago else None,
+                  'change_30d_pct':round((latest/month_ago-1)*100,2) if month_ago else None,
+                  'day_high':round(float(df['High'].iloc[-1]),2),'day_low':round(float(df['Low'].iloc[-1]),2),
+                  'volume':round(float(df['Volume'].iloc[-1])),'rsi14':round(float(rsi.iloc[-1]),1) if pd.notna(rsi.iloc[-1]) else None,
+                  'ema20':round(float(close.ewm(span=20,adjust=False).mean().iloc[-1]),2),
+                  'ema50':round(float(close.ewm(span=50,adjust=False).mean().iloc[-1]),2),
+                  'ema200':round(float(close.ewm(span=200,adjust=False).mean().iloc[-1]),2),
+                  'data_source':'Yahoo Finance BTC-USD','updated_at':datetime.now(timezone.utc).isoformat()}
+        return result
+    except Exception as exc:
+        raise HTTPException(502, f'Bitcoin market data unavailable: {exc}')
+
+
+@app.get('/api/bitcoin/sentiment')
+def bitcoin_sentiment():
+    import urllib.request
+    result = {'fear_greed':None,'btc_dominance_pct':None,'sources':[]}
+    try:
+        req=urllib.request.Request('https://api.alternative.me/fng/?limit=1',headers={'User-Agent':'TradeAI/1.0'})
+        with urllib.request.urlopen(req,timeout=8) as response:
+            payload=json.loads(response.read().decode())
+        item=payload.get('data',[{}])[0]
+        result['fear_greed']={'value':int(item['value']),'classification':item['value_classification'],'timestamp':item['timestamp']}
+        result['sources'].append('Alternative.me Fear & Greed Index')
+    except Exception as exc:
+        result['fear_greed_error']=str(exc)
+    try:
+        req=urllib.request.Request('https://api.coingecko.com/api/v3/global',headers={'User-Agent':'TradeAI/1.0'})
+        with urllib.request.urlopen(req,timeout=8) as response:
+            payload=json.loads(response.read().decode())
+        result['btc_dominance_pct']=round(float(payload['data']['market_cap_percentage']['btc']),2)
+        result['sources'].append('CoinGecko global market data')
+    except Exception as exc:
+        result['dominance_error']=str(exc)
+    return result
