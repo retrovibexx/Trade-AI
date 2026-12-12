@@ -176,7 +176,7 @@ async def scan_loop():
                                 else:
                                     details="Support breakdown near {:.2f}; review spot exposure.".format(analysis['support'])
                                 send_push({'title':sig['side']+' · BTC/USD','body':interval+': '+details,'tag':symbol+'-'+interval+'-'+str(sig['time']),'url':'/?symbol=BTC-USD&interval='+interval})
-                                send_email_alert(sig['side']+' · Bitcoin spot ('+interval+')', details+'\\n\\n'+analysis.get('reason','')+'\\n\\nTrade-AI is signal-only; no order was placed.')
+                                send_email_alert(sig['side']+' · Bitcoin spot ('+interval+')', details+'\n\n'+analysis.get('reason','')+'\n\nTrade-AI is signal-only; no order was placed.')
                     else:
                         signals,_=utbot(df)
                         if signals:
