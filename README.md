@@ -121,3 +121,12 @@ After manually placing a trade at your exchange, enter your actual fill price an
 The Bitcoin news panel polls public RSS feeds from CoinDesk, Cointelegraph, and Bitcoin Magazine and tags headlines BULLISH / BEARISH / NEUTRAL using simple keyword matching. This is a rough headline classifier, not a fact-check, sentiment model, or causal prediction. News availability and RSS formats may change.
 
 Position state and alert state use the SQLite database. Configure a persistent Render disk if position tracking must survive service restarts/redeploys. The current app stores one shared BTC position for the service; do not use this single-user position tracker as a private multi-user account system.
+
+
+## Bitcoin News Intelligence and outcome learning
+
+Set OPENAI_API_KEY in Render to enable full-article LLM analysis (default NEWS_AI_MODEL=gpt-4o-mini). Trade-AI ingests crypto, Federal Reserve, and SEC RSS stories, stores unique articles, distinguishes reported facts from speculation, and reports direction, impact, confidence, market mechanism, factors, confirmation status, and invalidation. Publisher blocks may limit article extraction; failed LLM calls are labeled as heuristic fallback rather than presented as AI analysis.
+
+For every new story, the app records a BTC reference price and measures 1h, 4h, 24h, and 7d reactions. At least 30 matured 24-hour outcomes and two outcome classes are required before the **Train from outcomes** button fits a TF-IDF/logistic-regression classifier. It learns associations from this app's collected sample; it is not causal proof or a reliable probability of future returns. Historical training starts cold and must collect sufficient data before it can train. Model persistence uses NEWS_MODEL_PATH on the Render disk.
+
+Endpoints: GET /api/bitcoin/news, GET /api/bitcoin/news/status, POST /api/bitcoin/news/refresh, and POST /api/bitcoin/news/train. No order execution is added.
