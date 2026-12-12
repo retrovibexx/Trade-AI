@@ -294,11 +294,14 @@ def bitcoin_market():
         if df.empty:
             raise ValueError('No completed BTC daily candles returned.')
         close = df['Close']
-        latest = float(close.iloc[-1])
-        prev = float(close.iloc[-2])
+        hourly = get_history('BTC-USD', '1h', period='5d')
+        latest = float(hourly['Close'].iloc[-1]) if not hourly.empty else float(close.iloc[-1])
+        prev = float(hourly['Close'].iloc[-25]) if len(hourly) >= 25 else float(close.iloc[-2])
         change_24h = (latest / prev - 1) * 100 if prev else 0
-        week_ago = float(close.iloc[-8]) if len(close) >= 8 else prev
-        month_ago = float(close.iloc[-31]) if len(close) >= 31 else prev
+        week_ago = float(close.iloc[-8]) if len(close) >= 8 else float(close.iloc[-2])
+        month_ago = float(close.iloc[-31]) if len(close) >= 31 else float(close.iloc[-2])
+        high_24h = float(hourly['High'].tail(24).max()) if not hourly.empty else float(df['High'].iloc[-1])
+        low_24h = float(hourly['Low'].tail(24).min()) if not hourly.empty else float(df['Low'].iloc[-1])
         delta=close.diff()
         gains=delta.clip(lower=0).ewm(alpha=1/14,adjust=False,min_periods=14).mean()
         losses=(-delta.clip(upper=0)).ewm(alpha=1/14,adjust=False,min_periods=14).mean()
@@ -307,7 +310,7 @@ def bitcoin_market():
         result = {'symbol':'BTC-USD','price':round(latest,2),'change_24h_pct':round(change_24h,2),
                   'change_7d_pct':round((latest/week_ago-1)*100,2) if week_ago else None,
                   'change_30d_pct':round((latest/month_ago-1)*100,2) if month_ago else None,
-                  'day_high':round(float(df['High'].iloc[-1]),2),'day_low':round(float(df['Low'].iloc[-1]),2),
+                  'day_high':round(high_24h,2),'day_low':round(low_24h,2),
                   'volume':round(float(df['Volume'].iloc[-1])),'rsi14':round(float(rsi.iloc[-1]),1) if pd.notna(rsi.iloc[-1]) else None,
                   'ema20':round(float(close.ewm(span=20,adjust=False).mean().iloc[-1]),2),
                   'ema50':round(float(close.ewm(span=50,adjust=False).mean().iloc[-1]),2),
