@@ -10,7 +10,54 @@ async function loadAnalysis(){const interval=$('interval').value;$('connection')
 async function loadPosition(){try{const p=await getJSON('/api/bitcoin/position');if(!p.open){$('positionDetails').textContent='No open position recorded.';return}const cls=p.alert==='EXIT'?'sell':p.alert==='CAUTION'?'wait':'buy';$('positionDetails').innerHTML='<b class="'+cls+'">'+p.alert+'</b> · '+p.side+' · Entry '+money(p.entry)+' · Current '+money(p.price)+' · P/L '+pct(p.pnl_pct)+'<br>Stop '+money(p.stop_loss)+' · TP1 '+money(p.take_profit_1)+' · TP2 '+money(p.take_profit_2)+'<br>'+p.reason}catch(e){$('positionDetails').textContent='Position status unavailable: '+e.message}}
 async function recordTrade(){try{if(!latestAnalysis||!['BUY','SHORT'].includes(latestAnalysis.status))throw Error('There is no confirmed BUY or SHORT signal to record.');const fill=Number($('actualEntry').value||latestAnalysis.entry);if(!Number.isFinite(fill)||fill<=0)throw Error('Enter your actual fill price.');const payload={side:latestAnalysis.status==='BUY'?'LONG':'SHORT',entry:fill,stop_loss:latestAnalysis.stop_loss,take_profit_1:latestAnalysis.take_profit_1,take_profit_2:latestAnalysis.take_profit_2,interval:$('interval').value};const r=await fetch('/api/bitcoin/position',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});const data=await r.json();if(!r.ok)throw Error(data.detail||'Could not record position');$('positionSaveMsg').textContent='Trade recorded. Trade-AI is now monitoring the position; it did not place an order.';await loadPosition()}catch(e){$('positionSaveMsg').textContent=e.message}}
 async function stopTracking(){if(!confirm('Stop tracking this position in Trade-AI? This does not close your broker/exchange trade.'))return;try{await fetch('/api/bitcoin/position/close',{method:'POST'});await loadPosition()}catch(e){$('positionDetails').textContent=e.message}}
-async function loadNews(){try{const n=await getJSON('/api/bitcoin/news');const root=$('newsItems');root.replaceChildren();if(!n.items||!n.items.length){root.textContent='No headlines returned from the configured feeds.';return}n.items.slice(0,15).forEach(x=>{const row=document.createElement('div');row.className='row';const wrap=document.createElement('div');const tag=document.createElement('b');tag.className=x.sentiment==='BULLISH'?'buy':x.sentiment==='BEARISH'?'sell':'wait';tag.textContent=x.sentiment+' · ';const link=document.createElement('a');link.href=x.link;link.target='_blank';link.rel='noopener';link.textContent=x.title;link.style.color='#e8edf7';const meta=document.createElement('div');meta.className='muted';meta.textContent=x.source+' · '+x.published;wrap.append(tag,link,meta);row.append(wrap);root.append(row)})}catch(e){$('newsItems').textContent='News unavailable: '+e.message}}
-\nasync function refresh(){await Promise.all([loadMarket(),loadSentiment(),loadAnalysis(),loadPosition(),loadNews()])}
+function appendNewsLine(root,label,value){
+ const line=document.createElement('div');line.className='muted';line.style.marginTop='4px';
+ const strong=document.createElement('b');strong.textContent=label+' ';line.append(strong,document.createTextNode(value||'—'));root.append(line);
+}
+async function loadNews(){
+ try{
+  const n=await getJSON('/api/bitcoin/news');const root=$('newsItems');root.replaceChildren();
+  if(!n.items||!n.items.length){root.textContent='No articles returned from configured feeds.';await loadNewsStatus(n.status);return}
+  n.items.slice(0,18).forEach(x=>{
+   const card=document.createElement('article');card.style.padding='11px 0';card.style.borderBottom='1px solid #24314d';
+   const heading=document.createElement('div');heading.style.display='flex';heading.style.gap='8px';heading.style.flexWrap='wrap';heading.style.alignItems='center';
+   const tag=document.createElement('b');tag.className=x.sentiment==='BULLISH'?'buy':x.sentiment==='BEARISH'?'sell':'wait';tag.textContent=x.sentiment||'NEUTRAL';
+   const impact=document.createElement('span');impact.className='pill';impact.textContent=(x.impact||'LOW')+' impact';
+   const mode=document.createElement('span');mode.className='pill';mode.textContent=x.analysis_mode==='LLM_ANALYSIS'?'AI ANALYSIS':'FALLBACK';
+   const link=document.createElement('a');link.href=x.link;link.target='_blank';link.rel='noopener';link.textContent=x.title;link.style.color='#e8edf7';link.style.fontWeight='700';link.style.flexBasis='100%';
+   heading.append(tag,impact,mode,link);card.append(heading);
+   appendNewsLine(card,'Source:',x.source+' · '+new Date(x.published).toLocaleString());
+   appendNewsLine(card,'Confidence:',Math.round((x.confidence||0)*100)+'% · '+(x.confirmed_status||'UNVERIFIED'));
+   appendNewsLine(card,'AI assessment:',x.ai_summary||x.summary);
+   appendNewsLine(card,'Why it may matter:',x.market_mechanism);
+   if(x.bullish_factors?.length)appendNewsLine(card,'Bullish factors:',x.bullish_factors.join(' · '));
+   if(x.bearish_factors?.length)appendNewsLine(card,'Bearish factors:',x.bearish_factors.join(' · '));
+   if(x.what_to_watch?.length)appendNewsLine(card,'Watch for:',x.what_to_watch.join(' · '));
+   if(x.invalidation)appendNewsLine(card,'Invalidation:',x.invalidation);
+   const outcomes=x.outcomes||{};const measured=['1h_pct','4h_pct','24h_pct','7d_pct'].filter(k=>outcomes[k]!=null);
+   if(measured.length)appendNewsLine(card,'BTC reaction:',measured.map(k=>k.replace('_pct','')+' '+pct(outcomes[k])).join(' · '));
+   if(x.historical_model)appendNewsLine(card,'Learned model:',x.historical_model.prediction+' · '+JSON.stringify(x.historical_model.probabilities));
+   root.append(card);
+  });
+  await loadNewsStatus(n.status);
+ }catch(e){$('newsItems').textContent='News unavailable: '+e.message;$('newsStatus').textContent='News intelligence status unavailable.'}
+}
+async function loadNewsStatus(existing){
+ try{
+  const s=existing||await getJSON('/api/bitcoin/news/status');
+  const ai=s.ai_configured?'AI provider connected ('+s.model+')':'AI provider not configured — using clearly labeled fallback analysis';
+  $('newsStatus').textContent=ai+' · '+s.article_count+' articles collected · '+s.matured_outcomes+' 24h outcomes labeled · '+(s.trained_model_exists?'historical outcome model trained':'historical model not trained yet')+'. '+s.training_requirement;
+  $('trainNews').disabled=!(s.matured_outcomes>=30);
+ }catch(e){$('newsStatus').textContent='News model status unavailable: '+e.message}
+}
+async function refreshNewsNow(){
+ $('refreshNews').disabled=true;$('newsStatus').textContent='Refreshing feeds and analyzing new articles…';
+ try{const r=await fetch('/api/bitcoin/news/refresh',{method:'POST'});const d=await r.json();if(!r.ok)throw Error(d.detail||'Refresh failed');await loadNews();}catch(e){$('newsStatus').textContent=e.message}finally{$('refreshNews').disabled=false}
+}
+async function trainNewsModel(){
+ $('trainNews').disabled=true;$('newsStatus').textContent='Training the historical BTC reaction model…';
+ try{const r=await fetch('/api/bitcoin/news/train',{method:'POST'});const d=await r.json();if(!r.ok)throw Error(d.detail||'Training failed');$('newsStatus').textContent=d.trained?'Historical model trained on '+d.samples+' matured news outcomes.':'Model not trained: '+(d.reason||'More labeled data is needed.');await loadNewsStatus(d.status)}catch(e){$('newsStatus').textContent=e.message}finally{$('trainNews').disabled=false}
+}
+async function refresh(){await Promise.all([loadMarket(),loadSentiment(),loadAnalysis(),loadPosition(),loadNews()])}
 async function enablePush(){try{if(!('serviceWorker'in navigator)||!('PushManager'in window))throw Error('Push notifications are not supported in this browser context.');const key=await getJSON('/api/push/public-key');if(!key.publicKey)throw Error('Push is not configured on the server yet. The app needs VAPID keys.');const reg=await navigator.serviceWorker.register('/sw.js');const permission=await Notification.requestPermission();if(permission!=='granted')throw Error('Notification permission was not granted.');const appKey=Uint8Array.from(atob(key.publicKey.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));const sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:appKey});const saved=await fetch('/api/push/subscribe',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(sub)});if(!saved.ok)throw Error('Could not save this device subscription.');alert('Bitcoin spot alerts enabled on this device.')}catch(e){alert(e.message)}}
-initChart();refresh();$('refresh').onclick=refresh;$('interval').onchange=loadAnalysis;$('notify').onclick=enablePush;$('enteredTrade').onclick=recordTrade;$('closeTracking').onclick=stopTracking;$('refreshNews').onclick=loadNews;if('serviceWorker'in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});setInterval(refresh,300000);
+initChart();refresh();$('refresh').onclick=refresh;$('interval').onchange=loadAnalysis;$('notify').onclick=enablePush;$('enteredTrade').onclick=recordTrade;$('closeTracking').onclick=stopTracking;$('refreshNews').onclick=refreshNewsNow;$('trainNews').onclick=trainNewsModel;if('serviceWorker'in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});setInterval(refresh,300000);
