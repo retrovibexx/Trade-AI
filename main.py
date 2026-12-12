@@ -14,6 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from strategy_engine import StrategyConfig, find_breakout_retest, public_defaults
 from btc_spot_engine import analyze_btc_spot
+from news_intelligence import fetch_news, fetch_article_text, ai_analyze, train_outcome_model, predict_outcome_model
 from backtest_engine import run_ym_backtest
 from projectx_readonly import ProjectXReadOnly, ProjectXError
 from dotenv import load_dotenv
@@ -73,6 +74,11 @@ def db():
     con.execute('CREATE TABLE IF NOT EXISTS subscriptions (endpoint TEXT PRIMARY KEY, data TEXT NOT NULL)')
     con.execute('CREATE TABLE IF NOT EXISTS btc_position (id INTEGER PRIMARY KEY CHECK(id=1), side TEXT NOT NULL, entry REAL NOT NULL, stop REAL, tp1 REAL, tp2 REAL, interval TEXT, opened_at INTEGER NOT NULL, status TEXT NOT NULL)')
     con.execute('CREATE TABLE IF NOT EXISTS position_alert_state (id INTEGER PRIMARY KEY CHECK(id=1), alert TEXT NOT NULL)')
+    con.execute('''CREATE TABLE IF NOT EXISTS btc_news (
+        id TEXT PRIMARY KEY, title TEXT NOT NULL, url TEXT NOT NULL, source TEXT NOT NULL,
+        category TEXT, summary TEXT, article_text TEXT, published INTEGER, fetched_at INTEGER,
+        baseline_price REAL, analysis_json TEXT, outcome_1h REAL, outcome_4h REAL,
+        outcome_24h REAL, outcome_7d REAL, label_24h TEXT)''')
     con.commit()
     return con
 
@@ -200,6 +206,15 @@ async def scan_loop():
                             if int(time.time())-sig['time'] <= freshness and store_signal(symbol,interval,sig):
                                 send_push({'title':f"{sig['side']} · {symbol}",'body':f"{interval} candle closed at {sig['close']:.5f}. UT Bot + EMA/RSI confirmation.",'tag':f"{symbol}-{interval}-{sig['time']}",'url':f"/?symbol={symbol}&interval={interval}"})
                 except Exception as exc: print(f'Scan failed {symbol} {interval}:',exc)
+        try:
+            update_news_outcomes()
+            global _last_news_scan
+            if int(time.time())-_last_news_scan >= 900:
+                try: ingest_bitcoin_news(limit=8)
+                except Exception as news_exc: print('News intelligence scan failed:',news_exc)
+                _last_news_scan=int(time.time())
+        except Exception as news_exc:
+            print('News outcome update failed:',news_exc)
         try:
             position=bitcoin_position()
             if position.get('open'):
@@ -398,41 +413,120 @@ def close_bitcoin_position():
     return {'ok':True,'message':'Position tracking closed. This does not close an exchange position.'}
 
 
+NEWS_MODEL_PATH=os.getenv('NEWS_MODEL_PATH','/var/data/btc_news_model.joblib' if DB.startswith('/var/data/') else str(BASE/'data'/'btc_news_model.joblib'))
+_last_news_scan=0
+
+def current_btc_price():
+    frame=get_history('BTC-USD','1h',period='5d')
+    if frame is None or frame.empty: return None
+    return float(frame['Close'].iloc[-1])
+
+def ingest_bitcoin_news(limit=8):
+    try: price=current_btc_price()
+    except Exception: price=None
+    found=fetch_news(limit=max(10,limit))
+    con=db(); inserted=0
+    for article in found:
+        if con.execute('SELECT 1 FROM btc_news WHERE id=?',(article['id'],)).fetchone(): continue
+        body=fetch_article_text(article['url'])
+        analysis=ai_analyze(article,body)
+        model_prediction=predict_outcome_model((article.get('title','')+' '+body)[:12000],NEWS_MODEL_PATH)
+        if model_prediction: analysis['historical_model']=model_prediction
+        con.execute('''INSERT OR IGNORE INTO btc_news
+            (id,title,url,source,category,summary,article_text,published,fetched_at,baseline_price,analysis_json)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?)''',
+            (article['id'],article['title'],article['url'],article['source'],article.get('category'),
+             article.get('summary',''),body,int(article['published']),int(time.time()),price,
+             json.dumps(analysis,ensure_ascii=False)))
+        inserted+=1
+    con.commit(); con.close()
+    return {'fetched':len(found),'inserted':inserted,'ai_configured':bool(os.getenv('OPENAI_API_KEY'))}
+
+def update_news_outcomes(price=None):
+    if price is None:
+        try: price=current_btc_price()
+        except Exception: return 0
+    if price is None: return 0
+    now=int(time.time())
+    horizons={'outcome_1h':3600,'outcome_4h':14400,'outcome_24h':86400,'outcome_7d':604800}
+    con=db()
+    rows=con.execute('SELECT id,fetched_at,baseline_price,outcome_1h,outcome_4h,outcome_24h,outcome_7d FROM btc_news WHERE baseline_price IS NOT NULL').fetchall()
+    updated=0
+    for row in rows:
+        article_id,created,baseline,*values=row
+        if not baseline or baseline<=0: continue
+        changes={}
+        for (column,seconds),existing in zip(horizons.items(),values):
+            if existing is None and now-created>=seconds:
+                changes[column]=round((price/baseline-1)*100,5)
+        if changes:
+            assignments=','.join(f'{key}=?' for key in changes); params=list(changes.values())
+            if 'outcome_24h' in changes:
+                change=changes['outcome_24h']
+                label='BULLISH' if change>=0.5 else 'BEARISH' if change<=-0.5 else 'NEUTRAL'
+                assignments+=',label_24h=?'; params.append(label)
+            con.execute(f'UPDATE btc_news SET {assignments} WHERE id=?',(*params,article_id)); updated+=1
+    con.commit(); con.close(); return updated
+
+def news_status_payload():
+    con=db()
+    total=con.execute('SELECT COUNT(*) FROM btc_news').fetchone()[0]
+    matured=con.execute("SELECT COUNT(*) FROM btc_news WHERE label_24h IS NOT NULL").fetchone()[0]
+    labels=con.execute("SELECT label_24h,COUNT(*) FROM btc_news WHERE label_24h IS NOT NULL GROUP BY label_24h").fetchall()
+    latest=con.execute('SELECT MAX(fetched_at) FROM btc_news').fetchone()[0]
+    con.close()
+    return {'ai_configured':bool(os.getenv('OPENAI_API_KEY')),'model':os.getenv('NEWS_AI_MODEL','gpt-4o-mini'),
+            'article_count':total,'matured_outcomes':matured,'outcome_labels':{r[0]:r[1] for r in labels},
+            'trained_model_exists':Path(NEWS_MODEL_PATH).exists(),
+            'training_requirement':'At least 30 matured 24-hour outcomes and two outcome classes.'}
+
 @app.get('/api/bitcoin/news')
 def bitcoin_news():
-    import urllib.request, xml.etree.ElementTree as ET, re
-    feeds=[
-        ('CoinDesk','https://www.coindesk.com/arc/outboundfeeds/rss/'),
-        ('Cointelegraph','https://cointelegraph.com/rss'),
-        ('Bitcoin Magazine','https://bitcoinmagazine.com/.rss/full/')
-    ]
-    items=[]
-    for source,url in feeds:
-        try:
-            req=urllib.request.Request(url,headers={'User-Agent':'TradeAI/1.0'})
-            with urllib.request.urlopen(req,timeout=8) as response:
-                root=ET.fromstring(response.read())
-            for node in root.findall('.//item')[:15]:
-                title=(node.findtext('title') or '').strip()
-                link=(node.findtext('link') or '').strip()
-                description=re.sub('<[^>]+>',' ',node.findtext('description') or '').strip()
-                pub=(node.findtext('pubDate') or '').strip()
-                if not title: continue
-                text_blob=(title+' '+description).lower()
-                positive=('etf inflow','approval','adoption','reserve','buying','bullish','record high','surge','institutional demand','accumulation')
-                negative=('hack','exploit','lawsuit','ban','outflow','liquidation','crash','bearish','bankruptcy','selloff','fraud','sec rejects')
-                pos=sum(term in text_blob for term in positive)
-                neg=sum(term in text_blob for term in negative)
-                sentiment='BULLISH' if pos>neg else 'BEARISH' if neg>pos else 'NEUTRAL'
-                items.append({'title':title,'link':link,'source':source,'published':pub,'sentiment':sentiment,
-                              'summary':description[:260]})
-        except Exception as exc:
-            print('News feed unavailable',source,exc)
-    unique={}
-    for item in items:
-        unique[item['link'] or item['title']]=item
-    ordered=sorted(unique.values(),key=lambda x:x.get('published',''),reverse=True)[:25]
-    return {'items':ordered,'count':len(ordered),'classification':'Keyword-based headline tagging, not verified causal analysis.'}
+    try:
+        update_news_outcomes()
+        ingest=ingest_bitcoin_news()
+        con=db()
+        rows=con.execute('SELECT id,title,url,source,category,summary,published,analysis_json,baseline_price,outcome_1h,outcome_4h,outcome_24h,outcome_7d,label_24h FROM btc_news ORDER BY published DESC LIMIT 30').fetchall()
+        con.close(); items=[]
+        for r in rows:
+            analysis=json.loads(r[7] or '{}')
+            items.append({'id':r[0],'title':r[1],'link':r[2],'source':r[3],'category':r[4],
+                'summary':r[5],'published':datetime.fromtimestamp(r[6],timezone.utc).isoformat(),
+                'sentiment':analysis.get('direction','NEUTRAL'),'impact':analysis.get('impact','LOW'),
+                'confidence':analysis.get('confidence',0),'confirmed_status':analysis.get('confirmed_status','UNVERIFIED'),
+                'ai_summary':analysis.get('summary',''),'market_mechanism':analysis.get('market_mechanism',''),
+                'bullish_factors':analysis.get('bullish_factors',[]),'bearish_factors':analysis.get('bearish_factors',[]),
+                'what_to_watch':analysis.get('what_to_watch',[]),'invalidation':analysis.get('invalidation',''),
+                'analysis_mode':analysis.get('analysis_mode','HEURISTIC_FALLBACK'),
+                'historical_model':analysis.get('historical_model'),
+                'outcomes':{'1h_pct':r[9],'4h_pct':r[10],'24h_pct':r[11],'7d_pct':r[12]},
+                'outcome_label_24h':r[13]})
+        return {'items':items,'count':len(items),'ingestion':ingest,
+                'classification':'AI-assisted article analysis when configured; otherwise explicitly labeled heuristic fallback.',
+                'status':news_status_payload()}
+    except Exception as exc:
+        raise HTTPException(502,f'Bitcoin news intelligence unavailable: {exc}')
+
+@app.get('/api/bitcoin/news/status')
+def bitcoin_news_status():
+    return news_status_payload()
+
+@app.post('/api/bitcoin/news/refresh')
+def refresh_bitcoin_news():
+    try:
+        update_news_outcomes()
+        return {'ok':True,**ingest_bitcoin_news(limit=12),'status':news_status_payload()}
+    except Exception as exc:
+        raise HTTPException(502,f'News refresh failed: {exc}')
+
+@app.post('/api/bitcoin/news/train')
+def train_bitcoin_news_model():
+    con=db()
+    rows=con.execute("SELECT title,summary,article_text,label_24h FROM btc_news WHERE label_24h IS NOT NULL").fetchall()
+    con.close()
+    samples=[{'text':' '.join([r[0] or '',r[1] or '',r[2] or '']),'label':r[3]} for r in rows]
+    result=train_outcome_model(samples,NEWS_MODEL_PATH)
+    return {'ok':bool(result.get('trained')),**result,'status':news_status_payload()}
 
 
 @app.get('/api/bitcoin/analysis')
