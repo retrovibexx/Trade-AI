@@ -1,6 +1,7 @@
 import asyncio, json, os, sqlite3, time, smtplib
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone\nfrom email.message import EmailMessage
+from datetime import datetime, timezone
+from email.message import EmailMessage
 from pathlib import Path
 from typing import Optional
 
@@ -174,7 +175,8 @@ async def scan_loop():
                                     details="Entry {:.2f}, SL {:.2f}, TP1 {:.2f}, TP2 {:.2f}".format(analysis['entry'],analysis['stop_loss'],analysis['take_profit_1'],analysis['take_profit_2'])
                                 else:
                                     details="Support breakdown near {:.2f}; review spot exposure.".format(analysis['support'])
-                                send_push({'title':sig['side']+' · BTC/USD','body':interval+': '+details,'tag':symbol+'-'+interval+'-'+str(sig['time']),'url':'/?symbol=BTC-USD&interval='+interval})\n                                send_email_alert(sig['side']+' · Bitcoin spot ('+interval+')', details+'\\n\\n'+analysis.get('reason','')+'\\n\\nTrade-AI is signal-only; no order was placed.')
+                                send_push({'title':sig['side']+' · BTC/USD','body':interval+': '+details,'tag':symbol+'-'+interval+'-'+str(sig['time']),'url':'/?symbol=BTC-USD&interval='+interval})
+                                send_email_alert(sig['side']+' · Bitcoin spot ('+interval+')', details+'\\n\\n'+analysis.get('reason','')+'\\n\\nTrade-AI is signal-only; no order was placed.')
                     else:
                         signals,_=utbot(df)
                         if signals:
