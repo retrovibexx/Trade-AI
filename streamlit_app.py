@@ -287,9 +287,13 @@ def show_market_context():
                 st.json(core.train_outcome_model(samples,core.NEWS_MODEL_PATH))
     except Exception as exc: st.warning(f"News model status unavailable: {exc}")
 
+@st.fragment(run_every="60s")
+def btc_dashboard_fragment():
+    show_btc_dashboard()
+
 tabs=st.tabs(["Bitcoin dashboard","News intelligence","Market sentiment","YM tools"])
 with tabs[0]:
-    show_btc_dashboard()
+    btc_dashboard_fragment()
 with tabs[1]:
     show_news()
 with tabs[2]:
