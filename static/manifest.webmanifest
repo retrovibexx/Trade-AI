@@ -5,6 +5,6 @@
   "display": "standalone",
   "background_color": "#0b1020",
   "theme_color": "#0b1020",
-  "description": "Multi-market charting and candle-close trading alerts",
+  "description": "Bitcoin spot swing analysis and candle-close alerts",
   "icons": []
 }
