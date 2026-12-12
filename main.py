@@ -24,7 +24,7 @@ BASE=Path(__file__).parent
 DB=os.getenv('DATABASE_PATH','trade_ai.db')
 SYMBOLS=[x.strip() for x in os.getenv('SCAN_SYMBOLS','BTC-USD').split(',') if x.strip()]
 INTERVALS=[x.strip() for x in os.getenv('SCAN_INTERVALS','1h,4h,1d').split(',') if x.strip()]
-SCAN_SECONDS=max(30,int(os.getenv('SCAN_SECONDS','60')))
+SCAN_SECONDS=max(30,int(os.getenv('SCAN_SECONDS','300')))
 VAPID_PUBLIC=os.getenv('VAPID_PUBLIC_KEY','')
 VAPID_PRIVATE=os.getenv('VAPID_PRIVATE_KEY','')
 VAPID_EMAIL=os.getenv('VAPID_CLAIMS_EMAIL','mailto:admin@example.com')
@@ -64,7 +64,7 @@ def db():
 
 def get_history(symbol:str, interval:str, period:Optional[str]=None):
     base_interval='60m' if interval in ('1h','4h') else interval
-    periods={'1m':'5d','2m':'5d','5m':'60d','15m':'60d','30m':'60d','60m':'730d','1h':'730d','4h':'730d','90m':'60d','1d':'10y'}
+    periods={'1m':'5d','2m':'5d','5m':'60d','15m':'60d','30m':'60d','60m':'60d','1h':'60d','4h':'180d','90m':'60d','1d':'2y'}
     ticker=yf.Ticker(symbol); df=ticker.history(period=period or periods.get(interval,'60d'),interval=base_interval,auto_adjust=False)
     if df is None or df.empty: return pd.DataFrame()
     df=df.dropna(subset=['Open','High','Low','Close']).copy()
