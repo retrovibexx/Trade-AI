@@ -142,22 +142,35 @@ invalidation, time_horizon (IMMEDIATE/SHORT_TERM/MEDIUM_TERM/UNCLEAR). Do not in
         return fallback
 
 def train_outcome_model(samples, model_path):
-    """Train a small text classifier from matured 24h BTC reactions; requires real labeled outcomes."""
+    """Train a text classifier and report a held-out validation score."""
     try:
         from sklearn.feature_extraction.text import TfidfVectorizer
         from sklearn.linear_model import LogisticRegression
         from sklearn.pipeline import Pipeline
+        from sklearn.model_selection import train_test_split
+        from sklearn.metrics import accuracy_score, balanced_accuracy_score
         import joblib
         usable=[s for s in samples if s.get("label") in ("BULLISH","BEARISH","NEUTRAL") and s.get("text")]
         labels={s["label"] for s in usable}
-        if len(usable)<30 or len(labels)<2:
-            return {"trained":False,"samples":len(usable),"labels":sorted(labels),"reason":"Need at least 30 matured 24-hour news outcomes and at least two outcome classes."}
-        model=Pipeline([("tfidf",TfidfVectorizer(max_features=12000,ngram_range=(1,2),min_df=1,sublinear_tf=True)),
-                        ("classifier",LogisticRegression(max_iter=1000,class_weight="balanced"))])
-        model.fit([s["text"] for s in usable],[s["label"] for s in usable])
+        counts={label:sum(1 for item in usable if item["label"]==label) for label in labels}
+        if len(usable)<30 or len(labels)<2 or min(counts.values(),default=0)<2:
+            return {"trained":False,"samples":len(usable),"labels":sorted(labels),
+                    "reason":"Need at least 30 matured outcomes, two outcome classes, and at least two samples in each class."}
+        texts=[s["text"] for s in usable]; targets=[s["label"] for s in usable]
+        train_x,test_x,train_y,test_y=train_test_split(texts,targets,test_size=0.2,random_state=42,stratify=targets)
+        def build():
+            return Pipeline([("tfidf",TfidfVectorizer(max_features=12000,ngram_range=(1,2),min_df=1,sublinear_tf=True)),
+                             ("classifier",LogisticRegression(max_iter=1000,class_weight="balanced"))])
+        validation=build(); validation.fit(train_x,train_y)
+        predicted=validation.predict(test_x)
+        metrics={"holdout_accuracy":round(float(accuracy_score(test_y,predicted)),3),
+                 "holdout_balanced_accuracy":round(float(balanced_accuracy_score(test_y,predicted)),3),
+                 "holdout_samples":len(test_y),"class_counts":counts}
+        final_model=build(); final_model.fit(texts,targets)
         os.makedirs(os.path.dirname(model_path) or ".",exist_ok=True)
-        joblib.dump(model,model_path)
-        return {"trained":True,"samples":len(usable),"labels":sorted(labels),"model_path":model_path}
+        joblib.dump({"pipeline":final_model,"metrics":metrics,"samples":len(usable),
+                     "trained_at":int(time.time()),"labels":sorted(labels)},model_path)
+        return {"trained":True,"samples":len(usable),"labels":sorted(labels),"metrics":metrics,"model_path":model_path}
     except Exception as exc:
         return {"trained":False,"reason":"Training unavailable: "+str(exc)[:300]}
 
@@ -165,9 +178,11 @@ def predict_outcome_model(text, model_path):
     try:
         import joblib
         if not os.path.exists(model_path): return None
-        model=joblib.load(model_path)
+        saved=joblib.load(model_path)
+        model=saved.get("pipeline") if isinstance(saved,dict) else saved
         probs=model.predict_proba([text])[0]
         return {"prediction":str(model.classes_[int(probs.argmax())]),
-                "probabilities":{str(label):round(float(prob),3) for label,prob in zip(model.classes_,probs)}}
+                "probabilities":{str(label):round(float(prob),3) for label,prob in zip(model.classes_,probs)},
+                "validation":saved.get("metrics") if isinstance(saved,dict) else None}
     except Exception:
         return None
