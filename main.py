@@ -108,7 +108,8 @@ def get_history(symbol:str, interval:str, period:Optional[str]=None):
             if cached:
                 print(f"Yahoo Finance cooldown active; serving cached {symbol} {interval} candles.")
                 return cached['data'].copy()
-            raise RuntimeError("Yahoo Finance is cooling down after rate limiting. Please retry shortly.")
+            print(f"Yahoo Finance cooldown active; no cached {symbol} {interval} candles available. Returning empty data without failing the app.")
+            return pd.DataFrame()
         try:
             base_interval='60m' if interval in ('1h','4h') else interval
             ticker=yf.Ticker(symbol)
@@ -132,9 +133,15 @@ def get_history(symbol:str, interval:str, period:Optional[str]=None):
         except Exception as exc:
             message=str(exc).lower()
             if any(term in message for term in ('rate limit','too many requests','429')):
-                _YAHOO_BACKOFF_UNTIL=time.monotonic()+_YAHOO_BACKOFF_SECONDS
+                delay = _YAHOO_BACKOFF_SECONDS
+                _YAHOO_BACKOFF_UNTIL=time.monotonic()+delay
                 _YAHOO_BACKOFF_SECONDS=min(_YAHOO_BACKOFF_SECONDS*2,900)
-                print(f"Yahoo Finance rate limit detected; pausing requests for {_YAHOO_BACKOFF_SECONDS//2} seconds.")
+                print(f"Yahoo Finance rate limit detected; pausing requests for {delay} seconds.")
+                if cached:
+                    print(f"Serving stale cached {symbol} {interval} candles during Yahoo cooldown.")
+                    return cached['data'].copy()
+                print(f"No cached {symbol} {interval} candles available; returning empty data without failing the app.")
+                return pd.DataFrame()
             if cached:
                 print(f"Yahoo Finance request failed; serving stale cached {symbol} {interval} candles: {exc}")
                 return cached['data'].copy()
@@ -281,9 +288,22 @@ async def scan_loop():
             print('BTC position monitor failed:',exc)
         await asyncio.sleep(SCAN_SECONDS)
 
+ENABLE_BACKGROUND_SCAN=os.getenv('ENABLE_BACKGROUND_SCAN','false').lower() in ('1','true','yes')
+
 @asynccontextmanager
 async def lifespan(app:FastAPI):
-    task=asyncio.create_task(scan_loop()); yield; task.cancel()
+    task = asyncio.create_task(scan_loop()) if ENABLE_BACKGROUND_SCAN else None
+    if task is None:
+        print('Background market scanner disabled; on-demand analysis remains available.')
+    try:
+        yield
+    finally:
+        if task is not None:
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
 
 app=FastAPI(title='Trade AI',lifespan=lifespan)
 app.mount('/static',StaticFiles(directory=BASE/'static'),name='static')
