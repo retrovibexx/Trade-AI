@@ -21,8 +21,8 @@ load_dotenv()  # Load local .env; .env is gitignored and must never be committed
 
 BASE=Path(__file__).parent
 DB=os.getenv('DATABASE_PATH','trade_ai.db')
-SYMBOLS=[x.strip() for x in os.getenv('SCAN_SYMBOLS','SPY,QQQ,YM=F,EURUSD=X,GBPUSD=X').split(',') if x.strip()]
-INTERVALS=[x.strip() for x in os.getenv('SCAN_INTERVALS','15m,1h,4h,1d').split(',') if x.strip()]
+SYMBOLS=[x.strip() for x in os.getenv('SCAN_SYMBOLS','BTC-USD').split(',') if x.strip()]
+INTERVALS=[x.strip() for x in os.getenv('SCAN_INTERVALS','1h,4h,1d').split(',') if x.strip()]
 SCAN_SECONDS=max(30,int(os.getenv('SCAN_SECONDS','60')))
 VAPID_PUBLIC=os.getenv('VAPID_PUBLIC_KEY','')
 VAPID_PRIVATE=os.getenv('VAPID_PRIVATE_KEY','')
