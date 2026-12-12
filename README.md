@@ -102,3 +102,8 @@ The main dashboard is now configured for BTC/USD spot analysis only. The Render 
 - API endpoints: GET /api/bitcoin/analysis?interval=4h, GET /api/bitcoin/market, and GET /api/bitcoin/sentiment.
 
 **Data limitations:** BTC candles currently come from Yahoo Finance (BTC-USD) and are not a guaranteed real-time exchange feed. Validate feed freshness and candle completeness. Public sentiment/dominance endpoints can rate-limit or fail independently. The scanner sends push notifications only when valid VAPID keys are configured. No exchange connection, wallet access, order placement, or automated execution is implemented. Paper-test and validate signals before risking funds.
+
+
+### Alert delivery
+
+Push alerts require VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY. Optional email alerts use SMTP_HOST, SMTP_PORT (default 587), SMTP_USER, SMTP_PASSWORD, ALERT_EMAIL_FROM, and ALERT_EMAIL_TO. Set these values in Render Environment; never commit credentials. The service sends alerts only for newly detected completed-candle BUY or SELL signals.
