@@ -58,11 +58,21 @@ def get_projectx_ym_history():
     return frame.sort_index(), contract
 
 
+class BTCPositionInput(BaseModel):
+    side: str
+    entry: float
+    stop_loss: Optional[float] = None
+    take_profit_1: Optional[float] = None
+    take_profit_2: Optional[float] = None
+    interval: str = '4h'
+
+
 def db():
     con=sqlite3.connect(DB)
     con.execute('CREATE TABLE IF NOT EXISTS signals (symbol TEXT, interval TEXT, side TEXT, candle_time INTEGER, close REAL, created_at INTEGER, PRIMARY KEY(symbol,interval,candle_time))')
     con.execute('CREATE TABLE IF NOT EXISTS subscriptions (endpoint TEXT PRIMARY KEY, data TEXT NOT NULL)')
     con.execute('CREATE TABLE IF NOT EXISTS btc_position (id INTEGER PRIMARY KEY CHECK(id=1), side TEXT NOT NULL, entry REAL NOT NULL, stop REAL, tp1 REAL, tp2 REAL, interval TEXT, opened_at INTEGER NOT NULL, status TEXT NOT NULL)')
+    con.execute('CREATE TABLE IF NOT EXISTS position_alert_state (id INTEGER PRIMARY KEY CHECK(id=1), alert TEXT NOT NULL)')
     con.commit()
     return con
 
@@ -190,6 +200,23 @@ async def scan_loop():
                             if int(time.time())-sig['time'] <= freshness and store_signal(symbol,interval,sig):
                                 send_push({'title':f"{sig['side']} · {symbol}",'body':f"{interval} candle closed at {sig['close']:.5f}. UT Bot + EMA/RSI confirmation.",'tag':f"{symbol}-{interval}-{sig['time']}",'url':f"/?symbol={symbol}&interval={interval}"})
                 except Exception as exc: print(f'Scan failed {symbol} {interval}:',exc)
+        try:
+            position=bitcoin_position()
+            if position.get('open'):
+                alert=position.get('alert','HOLD')
+                con=db()
+                previous=con.execute('SELECT alert FROM position_alert_state WHERE id=1').fetchone()
+                last=previous[0] if previous else None
+                if alert != last:
+                    con.execute('INSERT OR REPLACE INTO position_alert_state(id,alert) VALUES(1,?)',(alert,))
+                    con.commit()
+                    if alert in ('EXIT','CAUTION'):
+                        message=position.get('side','')+' BTC position: '+alert+' · '+position.get('reason','')
+                        send_push({'title':alert+' · BTC position','body':message,'tag':'btc-position-'+alert,'url':'/'})
+                        send_email_alert(alert+' · BTC position',message+'\n\nTrade-AI does not close or execute orders.')
+                con.close()
+        except Exception as exc:
+            print('BTC position monitor failed:',exc)
         await asyncio.sleep(SCAN_SECONDS)
 
 @asynccontextmanager
