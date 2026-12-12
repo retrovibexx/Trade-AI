@@ -16,9 +16,9 @@ services:
       - key: DATABASE_PATH
         value: /var/data/trade_ai.db
       - key: SCAN_SYMBOLS
-        value: SPY,QQQ,YM=F,EURUSD=X,GBPUSD=X
+        value: BTC-USD
       - key: SCAN_INTERVALS
-        value: 15m,1h,4h,1d
+        value: 1h,4h,1d
       - key: SCAN_SECONDS
         value: "60"
       - key: VAPID_PUBLIC_KEY
