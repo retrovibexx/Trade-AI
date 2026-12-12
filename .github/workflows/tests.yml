@@ -16,5 +16,5 @@ jobs:
           python-version: "3.11"
       - name: Install dependencies
         run: pip install -r requirements.txt
-      - name: Run unit tests
+      - name: Compile Python modules\n        run: python -m compileall -q .\n      - name: Run unit tests
         run: python -m unittest discover -s tests -v
