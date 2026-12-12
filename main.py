@@ -630,7 +630,28 @@ def bitcoin_analysis(interval: str = '4h'):
             return {'status':'UNAVAILABLE','reason':'No completed BTC/USD candles returned by Yahoo Finance.','execution_enabled':False}
         result = analyze_btc_spot(df, interval)
         result['data_source'] = 'Yahoo Finance BTC-USD; delayed or incomplete data is possible'
-        result['last_candle_time'] = int(df.index[-1].timestamp())
+        # Candle index is its opening time. Report age from the expected close,
+        # and suppress actionable signals when the provider is too far behind.
+        durations = {'15m': 900, '1h': 3600, '4h': 14400, '1d': 86400}
+        grace = {'15m': 300, '1h': 900, '4h': 1800, '1d': 7200}
+        candle_open = int(df.index[-1].timestamp())
+        candle_close = candle_open + durations[interval]
+        now_ts = int(time.time())
+        age_seconds = max(0, now_ts - candle_close)
+        max_age_seconds = grace[interval]
+        result['last_candle_time'] = candle_open
+        result['last_candle_close_time'] = candle_close
+        result['candle_age_minutes'] = round(age_seconds / 60, 1)
+        result['max_candle_age_minutes'] = round(max_age_seconds / 60, 1)
+        result['data_status'] = 'FRESH' if age_seconds <= max_age_seconds else 'DELAYED'
+        if result['data_status'] == 'DELAYED':
+            result['status'] = 'WAIT'
+            result['reason'] = (f'DATA DELAYED: latest completed {interval} candle is '
+                                f'{result["candle_age_minutes"]} minutes past its close. '
+                                'Waiting for fresh candle data; no BUY/SELL setup is being issued.')
+            for field in ('entry', 'trigger_price', 'stop_loss', 'take_profit_1',
+                          'take_profit_2', 'risk_pct'):
+                result[field] = None
         return result
     except Exception as exc:
         raise HTTPException(502, f'Bitcoin analysis unavailable: {exc}')
