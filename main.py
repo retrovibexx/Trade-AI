@@ -356,8 +356,8 @@ def ym_backtest(days: int = 60):
 def bitcoin_position():
     con=db()
     row=con.execute("SELECT side,entry,stop,tp1,tp2,interval,opened_at,status FROM btc_position WHERE id=1").fetchone()
-    con.close()
     if not row or row[7] != 'OPEN':
+        con.close()
         return {'open':False}
     side,entry,stop,tp1,tp2,interval,opened_at,status=row
     try:
@@ -368,18 +368,52 @@ def bitcoin_position():
     pnl_pct=((price-entry)/entry*100) if side=='LONG' else ((entry-price)/entry*100)
     alert='HOLD'
     reason='Position is open. Continue monitoring the planned stop and targets.'
+
+    # Hard risk levels always take priority.
     if stop is not None and ((side=='LONG' and price<=stop) or (side=='SHORT' and price>=stop)):
         alert='EXIT'
         reason='Price has reached or crossed your recorded stop-loss level.'
     elif tp2 is not None and ((side=='LONG' and price>=tp2) or (side=='SHORT' and price<=tp2)):
         alert='EXIT'
         reason='Price has reached your recorded second take-profit level. Review closing the position.'
-    elif tp1 is not None and ((side=='LONG' and price>=tp1) or (side=='SHORT' and price<=tp1)):
-        alert='CAUTION'
-        reason='First take-profit reached. Consider your planned partial-profit or stop-management rules.'
-    elif stop is not None and abs(price-stop)/price <= 0.01:
-        alert='CAUTION'
-        reason='Price is within 1% of your recorded stop-loss.'
+    else:
+        # A fully confirmed opposite breakout/retest on the position timeframe is an exit warning.
+        try:
+            signal_interval=interval if interval in ('1h','4h','1d') else '4h'
+            signal_df=get_history('BTC-USD',signal_interval)
+            opposing=analyze_btc_spot(signal_df,signal_interval) if signal_df is not None and not signal_df.empty else {'status':'WAIT'}
+            opposite_confirmed=(side=='LONG' and opposing.get('status')=='SHORT') or (side=='SHORT' and opposing.get('status')=='BUY')
+            if opposite_confirmed:
+                alert='EXIT'
+                reason='A confirmed opposite breakout/retest signal appeared on your position timeframe. Review exiting manually.'
+        except Exception as exc:
+            print('Opposing BTC signal check failed:',exc)
+
+        # High-risk adverse headlines can raise CAUTION, never an automatic EXIT.
+        if alert=='HOLD':
+            try:
+                recent=con.execute("SELECT title,summary,article_text,analysis_json FROM btc_news WHERE published>=? ORDER BY published DESC LIMIT 40",(int(time.time())-86400,)).fetchall()
+                adverse_terms=('hack','exploit','security breach','insolvency','bankruptcy','withdrawals halted',
+                               'exchange collapse','stablecoin depeg','重大','fraud','criminal charges','emergency ban')
+                for title,summary,body,analysis_json in recent:
+                    text_blob=' '.join((title or '',summary or '',body or '')).lower()
+                    analysis=json.loads(analysis_json or '{}')
+                    is_adverse=any(term in text_blob for term in adverse_terms)
+                    reported_direction=analysis.get('direction')=='BEARISH'
+                    if is_adverse and reported_direction:
+                        alert='CAUTION'
+                        reason='Recent potentially adverse Bitcoin news was detected. Verify the source and watch price confirmation; news alone does not trigger EXIT.'
+                        break
+            except Exception as exc:
+                print('BTC adverse-news check failed:',exc)
+
+        if alert=='HOLD' and tp1 is not None and ((side=='LONG' and price>=tp1) or (side=='SHORT' and price<=tp1)):
+            alert='CAUTION'
+            reason='First take-profit reached. Consider your planned partial-profit or stop-management rules.'
+        elif alert=='HOLD' and stop is not None and abs(price-stop)/price <= 0.01:
+            alert='CAUTION'
+            reason='Price is within 1% of your recorded stop-loss.'
+    con.close()
     return {'open':True,'side':side,'entry':entry,'stop_loss':stop,'take_profit_1':tp1,'take_profit_2':tp2,
             'interval':interval,'opened_at':opened_at,'price':round(price,2),'pnl_pct':round(pnl_pct,2),
             'alert':alert,'reason':reason,'execution_enabled':False}
