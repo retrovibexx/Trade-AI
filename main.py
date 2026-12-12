@@ -595,6 +595,24 @@ def bitcoin_analysis(interval: str = '4h'):
         raise HTTPException(502, f'Bitcoin analysis unavailable: {exc}')
 
 
+@app.get('/api/bitcoin/quote')
+def bitcoin_quote():
+    """Current public Coinbase spot quote for the live price display only."""
+    import urllib.request
+    try:
+        req=urllib.request.Request('https://api.coinbase.com/v2/prices/BTC-USD/spot',
+                                   headers={'User-Agent':'TradeAI/1.0'})
+        with urllib.request.urlopen(req,timeout=8) as response:
+            payload=json.loads(response.read().decode())
+        data=payload.get('data') or {}
+        price=float(data['amount'])
+        if price <= 0: raise ValueError('Coinbase returned an invalid BTC spot price.')
+        return {'symbol':'BTC-USD','price':round(price,2),'currency':data.get('currency','USD'),
+                'data_source':'Coinbase public spot price','updated_at':datetime.now(timezone.utc).isoformat()}
+    except Exception as exc:
+        raise HTTPException(502, f'Live Bitcoin quote unavailable: {exc}')
+
+
 @app.get('/api/bitcoin/market')
 def bitcoin_market():
     try:
