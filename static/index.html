@@ -4,7 +4,7 @@
 </style></head><body>
 <header class="top"><div><div class="brand">TRADE-AI <span style="color:#4ee0a9">₿</span></div><div class="muted">Bitcoin swing signals · LONG + SHORT</div></div><span class="pill" id="connection">Connecting…</span></header>
 <section class="panel">
-  <div class="signalhead"><div><div class="muted">BITCOIN / USD</div><div id="btcPrice" style="font-size:29px;font-weight:850;margin-top:3px">Loading…</div><div class="muted" id="btcChange">24h change —</div></div><span class="pill">LONG + SHORT · MANUAL EXECUTION</span></div>
+  <div class="signalhead"><div><div class="muted">BITCOIN / USD</div><div id="btcPrice" style="font-size:29px;font-weight:850;margin-top:3px">Loading…</div><div class="muted" id="btcChange">24h change —</div><div class="muted" id="btcQuoteSource" style="margin-top:4px">Live quote loading…</div></div><span class="pill">LONG + SHORT · MANUAL EXECUTION</span></div>
   <div class="grid" style="margin-top:14px">
     <div class="metric"><div class="label">7 DAY CHANGE</div><div class="value" id="change7d">—</div></div>
     <div class="metric"><div class="label">30 DAY CHANGE</div><div class="value" id="change30d">—</div></div>
@@ -13,14 +13,14 @@
   </div>
 </section>
 <section class="panel">
-  <div class="controls"><select id="interval"><option value="15m">15 minute · Entry</option><option value="1h">1 hour · Entry</option><option value="4h">4 hour · Swing</option><option value="1d">1 day · Trend</option><option value="1h">1 hour · Entry</option></select><button id="refresh">Refresh analysis</button><button class="primary" id="notify">Enable alerts</button></div>
+  <div class="controls"><select id="interval"><option value="15m">15 minute · Entry</option><option value="1h">1 hour · Entry</option><option value="4h">4 hour · Swing</option><option value="1d">1 day · Trend</option></select><button id="refresh">Refresh analysis</button><button class="primary" id="notify">Enable alerts</button></div>
   <div id="chart" style="margin-top:12px"></div><div class="controls" style="margin-top:8px;gap:14px"><span class="muted">EMA 20 <b style="color:#f0c46c">━</b></span><span class="muted">EMA 50 <b style="color:#63a8ff">━</b></span><span class="muted">EMA 200 <b style="color:#c28cff">━</b></span><span class="muted">Volume bars below chart</span></div><div class="muted" id="lastbar" style="margin-top:8px">Waiting for chart data</div>
 </section>
 <section class="panel">
-  <div class="signalhead"><div><div class="muted">TRADE-AI BTC SIGNAL</div><div id="signalStatus" class="status wait">WAIT</div></div><span class="pill" id="signalTimeframe">4H ANALYSIS</span></div>
+  <div class="signalhead"><div><div class="muted">TRADE-AI BTC SIGNAL</div><div id="signalStatus" class="status wait">WAIT</div></div><span class="pill" id="signalTimeframe">15M ANALYSIS</span></div>
   <p id="signalReason" style="line-height:1.55;margin-bottom:4px">Waiting for completed candle analysis…</p>
   <div class="levels">
-    <div class="level"><span class="muted">ENTRY</span><b id="entry">—</b></div>
+    <div class="level"><span class="muted">CONTINUATION TRIGGER</span><b id="entry">—</b></div>
     <div class="level"><span class="muted">STOP LOSS</span><b id="stop">—</b></div>
     <div class="level"><span class="muted">TAKE PROFIT 1</span><b id="tp1">—</b></div>
     <div class="level"><span class="muted">TAKE PROFIT 2</span><b id="tp2">—</b></div>
@@ -40,10 +40,10 @@
   <div class="row"><span class="muted">Bitcoin dominance</span><b id="dominance">Loading…</b></div>
   <div class="row"><span class="muted">RSI (daily)</span><b id="dailyRsi">—</b></div>
   <div class="row"><span class="muted">EMA 20 / 50 / 200</span><b id="dailyEma">—</b></div>
-  <div class="source">Sentiment: Alternative.me. BTC dominance: CoinGecko. Market candles: Yahoo Finance BTC-USD. Data can be delayed; automatic refresh runs while this page is open.</div>
+  <div class="source">Sentiment: Alternative.me. BTC dominance: CoinGecko. Live price: Coinbase public spot quote. Chart candles and signals: completed Yahoo Finance BTC-USD candles. Data sources can differ slightly. Automatic refresh runs while this page is open.</div>
 </section>
 <section class="panel" id="positionPanel"><div class="signalhead"><b>My open BTC position</b><button id="closeTracking">Stop tracking</button></div><div id="positionDetails" class="notice" style="margin-top:8px">No open position recorded.</div></section>
 <section class="panel"><div class="signalhead"><b>Bitcoin News Intelligence</b><div class="controls"><button id="refreshNews">Refresh news</button><button id="trainNews">Train from outcomes</button></div></div><div class="notice" id="newsStatus">Connecting to news intelligence…</div><div class="notice" style="margin-top:6px">AI analysis is not a trading signal. It distinguishes reported facts from speculation and must be checked against BTC price, volume, and technical structure. Live AI analysis requires your own OpenAI API key and has separate API usage charges; a ChatGPT subscription does not include API billing.</div><div id="newsItems" style="margin-top:10px">Loading news analysis…</div></section>
 <section class="panel"><b>Recent BTC alerts</b><div id="signals" class="muted" style="margin-top:8px">No alerts loaded yet.</div></section>
-<section class="panel"><b>How BTC signals work</b><p class="notice">BUY requires a completed breakout above resistance, a retest that holds, a bullish rejection wick, a later close above the rejection candle high, bullish EMA trend, RSI confirmation and adequate volume. SHORT requires a confirmed support breakdown, failed retest from below, bearish rejection wick, and later confirmation close below the rejection low. WAIT means no confirmed setup. Targets use 2R and 3R from the entry-to-stop distance.</p><p class="notice">This is a rules-based strategy, not a trained AI model or a guarantee. Data may be delayed or incomplete. Paper-test signals before risking money. Trade-AI does not connect to an exchange or execute trades. Push requires VAPID keys in Render; email requires SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, ALERT_EMAIL_FROM and ALERT_EMAIL_TO in Render.</p></section>
+<section class="panel"><b>How BTC signals work</b><p class="notice">BUY or SELL is alerted as soon as a completed candle confirms the breakout, retest, and rejection wick. Then watch the live candle manually: BUY continuation requires a break above the rejection candle high; SELL continuation requires a break below its low. The alert is not an automatic entry. Targets use 2R and 3R from the trigger-to-stop distance.</p><p class="notice">This is a rules-based strategy, not a trained AI model or a guarantee. Data may be delayed or incomplete. Paper-test signals before risking money. Trade-AI does not connect to an exchange or execute trades. Push requires VAPID keys in Render; email requires SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, ALERT_EMAIL_FROM and ALERT_EMAIL_TO in Render.</p></section>
 <script src="/static/app.js"></script></body></html>
