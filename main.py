@@ -421,13 +421,31 @@ def current_btc_price():
     if frame is None or frame.empty: return None
     return float(frame['Close'].iloc[-1])
 
+def historical_hourly_close(frame, target_ts, mode='before'):
+    """Return the last completed hourly close before target, or first close at/after target."""
+    if frame is None or frame.empty: return None
+    # Hourly index is candle-open time; a candle is complete one hour after its index.
+    target_open = float(target_ts) - 3600
+    if mode == 'before':
+        pos = int(frame.index.searchsorted(pd.Timestamp(target_open, unit='s', tz='UTC'), side='right')) - 1
+    else:
+        pos = int(frame.index.searchsorted(pd.Timestamp(target_open, unit='s', tz='UTC'), side='left'))
+    if pos < 0 or pos >= len(frame): return None
+    candle_open = frame.index[pos].timestamp()
+    candle_close = candle_open + 3600
+    if mode == 'before' and candle_close > target_ts + 1: return None
+    if mode != 'before' and candle_close < target_ts: return None
+    return float(frame['Close'].iloc[pos])
+
 def ingest_bitcoin_news(limit=8):
-    try: price=current_btc_price()
-    except Exception: price=None
+    try: hourly=get_history('BTC-USD','1h',period='60d')
+    except Exception: hourly=None
     found=fetch_news(limit=limit)
     con=db(); inserted=0
     for article in found:
         if con.execute('SELECT 1 FROM btc_news WHERE id=?',(article['id'],)).fetchone(): continue
+        published=int(article['published'])
+        baseline=historical_hourly_close(hourly,published,'before')
         body=fetch_article_text(article['url'])
         analysis=ai_analyze(article,body)
         model_prediction=predict_outcome_model((article.get('title','')+' '+body)[:12000],NEWS_MODEL_PATH)
@@ -436,29 +454,37 @@ def ingest_bitcoin_news(limit=8):
             (id,title,url,source,category,summary,article_text,published,fetched_at,baseline_price,analysis_json)
             VALUES(?,?,?,?,?,?,?,?,?,?,?)''',
             (article['id'],article['title'],article['url'],article['source'],article.get('category'),
-             article.get('summary',''),body,int(article['published']),int(time.time()),price,
+             article.get('summary',''),body,published,int(time.time()),baseline,
              json.dumps(analysis,ensure_ascii=False)))
         inserted+=1
     con.commit(); con.close()
     return {'fetched':len(found),'inserted':inserted,'ai_configured':bool(os.getenv('OPENAI_API_KEY'))}
 
 def update_news_outcomes(price=None):
-    if price is None:
-        try: price=current_btc_price()
-        except Exception: return 0
-    if price is None: return 0
-    now=int(time.time())
+    """Backfill actual BTC returns from the last completed candle before publication to each horizon."""
+    try: hourly=get_history('BTC-USD','1h',period='60d')
+    except Exception: return 0
+    if hourly is None or hourly.empty: return 0
     horizons={'outcome_1h':3600,'outcome_4h':14400,'outcome_24h':86400,'outcome_7d':604800}
     con=db()
-    rows=con.execute('SELECT id,fetched_at,baseline_price,outcome_1h,outcome_4h,outcome_24h,outcome_7d FROM btc_news WHERE baseline_price IS NOT NULL').fetchall()
+    rows=con.execute('SELECT id,published,baseline_price,outcome_1h,outcome_4h,outcome_24h,outcome_7d FROM btc_news').fetchall()
     updated=0
     for row in rows:
-        article_id,created,baseline,*values=row
+        article_id,published,baseline,*values=row
+        if not published: continue
+        if not baseline:
+            baseline=historical_hourly_close(hourly,published,'before')
+            if baseline:
+                con.execute('UPDATE btc_news SET baseline_price=? WHERE id=?',(baseline,article_id))
         if not baseline or baseline<=0: continue
         changes={}
         for (column,seconds),existing in zip(horizons.items(),values):
-            if existing is None and now-created>=seconds:
-                changes[column]=round((price/baseline-1)*100,5)
+            if existing is not None: continue
+            target=int(published)+seconds
+            if target>int(time.time()): continue
+            outcome_price=historical_hourly_close(hourly,target,'after')
+            if outcome_price is not None:
+                changes[column]=round((outcome_price/baseline-1)*100,5)
         if changes:
             assignments=','.join(f'{key}=?' for key in changes); params=list(changes.values())
             if 'outcome_24h' in changes:
