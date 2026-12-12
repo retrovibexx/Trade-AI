@@ -231,7 +231,7 @@ async def scan_loop():
                 if alert != last:
                     con.execute('INSERT OR REPLACE INTO position_alert_state(id,alert) VALUES(1,?)',(alert,))
                     con.commit()
-                    if alert in ('EXIT','CAUTION'):
+                    if alert in ('SL HIT','TP HIT','WARNING!','CAUTION!'):
                         message=position.get('side','')+' BTC position: '+alert+' · '+position.get('reason','')
                         send_push({'title':alert+' · BTC position','body':message,'tag':'btc-position-'+alert,'url':'/'})
                         send_email_alert(alert+' · BTC position',message+'\n\nTrade-AI does not close or execute orders.')
@@ -367,52 +367,36 @@ def bitcoin_position():
         price=entry
     pnl_pct=((price-entry)/entry*100) if side=='LONG' else ((entry-price)/entry*100)
     alert='HOLD'
-    reason='Position is open. Continue monitoring the planned stop and targets.'
+    reason='Position is open. Continue monitoring your stop-loss and take-profit.'
 
-    # Hard risk levels always take priority.
-    if stop is not None and ((side=='LONG' and price<=stop) or (side=='SHORT' and price>=stop)):
-        alert='EXIT'
-        reason='Price has reached or crossed your recorded stop-loss level.'
-    elif tp2 is not None and ((side=='LONG' and price>=tp2) or (side=='SHORT' and price<=tp2)):
-        alert='EXIT'
-        reason='Price has reached your recorded second take-profit level. Review closing the position.'
+    # Reached risk/target levels take priority over signal warnings.
+    stop_hit=stop is not None and ((side=='LONG' and price<=stop) or (side=='SHORT' and price>=stop))
+    tp_hit=((tp1 is not None and ((side=='LONG' and price>=tp1) or (side=='SHORT' and price<=tp1))) or
+            (tp2 is not None and ((side=='LONG' and price>=tp2) or (side=='SHORT' and price<=tp2))))
+    if stop_hit:
+        alert='SL HIT'
+        reason='Your recorded stop-loss level has been reached or crossed. Review your position manually.'
+    elif tp_hit:
+        alert='TP HIT'
+        reason='A recorded take-profit target has been reached. Review your position and planned exit manually.'
     else:
-        # A fully confirmed opposite breakout/retest on the position timeframe is an exit warning.
+        # Opposing confirmed breakout/retest warns the trader; it does not close anything.
         try:
             signal_interval=interval if interval in ('1h','4h','1d') else '4h'
             signal_df=get_history('BTC-USD',signal_interval)
             opposing=analyze_btc_spot(signal_df,signal_interval) if signal_df is not None and not signal_df.empty else {'status':'WAIT'}
             opposite_confirmed=(side=='LONG' and opposing.get('status')=='SHORT') or (side=='SHORT' and opposing.get('status')=='BUY')
             if opposite_confirmed:
-                alert='EXIT'
-                reason='A confirmed opposite breakout/retest signal appeared on your position timeframe. Review exiting manually.'
+                alert='WARNING!'
+                reason='A confirmed opposite breakout-and-retest signal appeared on your position timeframe. Review the trade; no order was placed.'
         except Exception as exc:
             print('Opposing BTC signal check failed:',exc)
 
-        # High-risk adverse headlines can raise CAUTION, never an automatic EXIT.
-        if alert=='HOLD':
-            try:
-                recent=con.execute("SELECT title,summary,article_text,analysis_json FROM btc_news WHERE published>=? ORDER BY published DESC LIMIT 40",(int(time.time())-86400,)).fetchall()
-                adverse_terms=('hack','exploit','security breach','insolvency','bankruptcy','withdrawals halted',
-                               'exchange collapse','stablecoin depeg','重大','fraud','criminal charges','emergency ban')
-                for title,summary,body,analysis_json in recent:
-                    text_blob=' '.join((title or '',summary or '',body or '')).lower()
-                    analysis=json.loads(analysis_json or '{}')
-                    is_adverse=any(term in text_blob for term in adverse_terms)
-                    reported_direction=analysis.get('direction')=='BEARISH'
-                    if is_adverse and reported_direction:
-                        alert='CAUTION'
-                        reason='Recent potentially adverse Bitcoin news was detected. Verify the source and watch price confirmation; news alone does not trigger EXIT.'
-                        break
-            except Exception as exc:
-                print('BTC adverse-news check failed:',exc)
+        # CAUTION is based only on proximity to the recorded stop.
+        if alert=='HOLD' and stop is not None and abs(price-stop)/price <= 0.04:
+            alert='CAUTION!'
+            reason='Current price is within 4% of your recorded stop-loss.'
 
-        if alert=='HOLD' and tp1 is not None and ((side=='LONG' and price>=tp1) or (side=='SHORT' and price<=tp1)):
-            alert='CAUTION'
-            reason='First take-profit reached. Consider your planned partial-profit or stop-management rules.'
-        elif alert=='HOLD' and stop is not None and abs(price-stop)/price <= 0.01:
-            alert='CAUTION'
-            reason='Price is within 1% of your recorded stop-loss.'
     con.close()
     return {'open':True,'side':side,'entry':entry,'stop_loss':stop,'take_profit_1':tp1,'take_profit_2':tp2,
             'interval':interval,'opened_at':opened_at,'price':round(price,2),'pnl_pct':round(pnl_pct,2),
