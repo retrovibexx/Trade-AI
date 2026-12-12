@@ -210,7 +210,13 @@ async def scan_loop():
             await asyncio.to_thread(update_news_outcomes)
             global _last_news_scan
             if int(time.time())-_last_news_scan >= 900:
-                try: await asyncio.to_thread(ingest_bitcoin_news,limit=8)
+                try:
+                    con=db()
+                    existing_news=con.execute('SELECT COUNT(*) FROM btc_news').fetchone()[0]
+                    con.close()
+                    # First run imports a larger RSS sample for historical 24h outcome backfill.
+                    await asyncio.to_thread(ingest_bitcoin_news,limit=25 if existing_news==0 else 8)
+                    await asyncio.to_thread(update_news_outcomes)
                 except Exception as news_exc: print('News intelligence scan failed:',news_exc)
                 _last_news_scan=int(time.time())
         except Exception as news_exc:
