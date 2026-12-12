@@ -129,7 +129,7 @@ def show_btc_dashboard():
     except Exception:
         quote=None
     try:
-        _,market=core.bitcoin_market()
+        market=core.bitcoin_market()
     except Exception:
         market={}
     m1,m2,m3,m4,m5=st.columns(5)
