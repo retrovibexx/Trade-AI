@@ -1,4 +1,4 @@
-import asyncio, json, os, sqlite3, time, smtplib
+import asyncio, json, os, sqlite3, time, smtplib, threading
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from email.message import EmailMessage
@@ -83,21 +83,62 @@ def db():
     return con
 
 
+# Shared in-process cache: analysis, chart, market stats, and position checks reuse
+# the same downloaded candles instead of repeatedly hitting Yahoo Finance.
+_HISTORY_CACHE = {}
+_HISTORY_LOCK = threading.RLock()
+_HISTORY_TTL = {'1m':30, '2m':30, '5m':45, '15m':60, '30m':90, '60m':120,
+                '1h':120, '4h':240, '90m':120, '1d':600}
+_YAHOO_BACKOFF_UNTIL = 0.0
+_YAHOO_BACKOFF_SECONDS = 60
+
 def get_history(symbol:str, interval:str, period:Optional[str]=None):
-    base_interval='60m' if interval in ('1h','4h') else interval
+    global _YAHOO_BACKOFF_UNTIL, _YAHOO_BACKOFF_SECONDS
+    requested_period = period
     periods={'1m':'5d','2m':'5d','5m':'60d','15m':'60d','30m':'60d','60m':'60d','1h':'60d','4h':'180d','90m':'60d','1d':'2y'}
-    ticker=yf.Ticker(symbol); df=ticker.history(period=period or periods.get(interval,'60d'),interval=base_interval,auto_adjust=False)
-    if df is None or df.empty: return pd.DataFrame()
-    df=df.dropna(subset=['Open','High','Low','Close']).copy()
-    now=pd.Timestamp.now(tz='UTC')
-    df.index=pd.to_datetime(df.index,utc=True)
-    if interval=='4h':
-        df=df.resample('4h',label='left',closed='left').agg({'Open':'first','High':'max','Low':'min','Close':'last','Volume':'sum'}).dropna(subset=['Open','High','Low','Close'])
-    durations={'1m':60,'2m':120,'5m':300,'15m':900,'30m':1800,'60m':3600,'1h':3600,'4h':14400,'90m':5400,'1d':86400}
-    dur=durations.get(interval,3600)
-    if interval!='1d': df=df[df.index + pd.to_timedelta(dur,unit='s') <= now]
-    else: df=df[df.index.date < now.date()]
-    return df
+    actual_period = requested_period or periods.get(interval,'60d')
+    key=(symbol,interval,actual_period)
+    now_mono=time.monotonic()
+    ttl=_HISTORY_TTL.get(interval,120)
+    with _HISTORY_LOCK:
+        cached=_HISTORY_CACHE.get(key)
+        if cached and now_mono-cached['fetched_at'] < ttl:
+            return cached['data'].copy()
+        if now_mono < _YAHOO_BACKOFF_UNTIL:
+            if cached:
+                print(f"Yahoo Finance cooldown active; serving cached {symbol} {interval} candles.")
+                return cached['data'].copy()
+            raise RuntimeError("Yahoo Finance is cooling down after rate limiting. Please retry shortly.")
+        try:
+            base_interval='60m' if interval in ('1h','4h') else interval
+            ticker=yf.Ticker(symbol)
+            df=ticker.history(period=actual_period,interval=base_interval,auto_adjust=False)
+            if df is None or df.empty:
+                if cached: return cached['data'].copy()
+                return pd.DataFrame()
+            df=df.dropna(subset=['Open','High','Low','Close']).copy()
+            now=pd.Timestamp.now(tz='UTC')
+            df.index=pd.to_datetime(df.index,utc=True)
+            if interval=='4h':
+                df=df.resample('4h',label='left',closed='left').agg({'Open':'first','High':'max','Low':'min','Close':'last','Volume':'sum'}).dropna(subset=['Open','High','Low','Close'])
+            durations={'1m':60,'2m':120,'5m':300,'15m':900,'30m':1800,'60m':3600,'1h':3600,'4h':14400,'90m':5400,'1d':86400}
+            dur=durations.get(interval,3600)
+            if interval!='1d': df=df[df.index + pd.to_timedelta(dur,unit='s') <= now]
+            else: df=df[df.index.date < now.date()]
+            _HISTORY_CACHE[key]={'data':df.copy(),'fetched_at':time.monotonic()}
+            _YAHOO_BACKOFF_SECONDS=60
+            _YAHOO_BACKOFF_UNTIL=0.0
+            return df
+        except Exception as exc:
+            message=str(exc).lower()
+            if any(term in message for term in ('rate limit','too many requests','429')):
+                _YAHOO_BACKOFF_UNTIL=time.monotonic()+_YAHOO_BACKOFF_SECONDS
+                _YAHOO_BACKOFF_SECONDS=min(_YAHOO_BACKOFF_SECONDS*2,900)
+                print(f"Yahoo Finance rate limit detected; pausing requests for {_YAHOO_BACKOFF_SECONDS//2} seconds.")
+            if cached:
+                print(f"Yahoo Finance request failed; serving stale cached {symbol} {interval} candles: {exc}")
+                return cached['data'].copy()
+            raise
 
 
 def utbot(df:pd.DataFrame,key=1.0,atr_period=10):
