@@ -424,7 +424,7 @@ def current_btc_price():
 def ingest_bitcoin_news(limit=8):
     try: price=current_btc_price()
     except Exception: price=None
-    found=fetch_news(limit=max(10,limit))
+    found=fetch_news(limit=limit)
     con=db(); inserted=0
     for article in found:
         if con.execute('SELECT 1 FROM btc_news WHERE id=?',(article['id'],)).fetchone(): continue
