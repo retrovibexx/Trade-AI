@@ -88,3 +88,17 @@ Official setup references:
 The dashboard includes a **Run 60-day backtest** control. It evaluates the completed 5-minute YM breakout/retest candles and reports trade count, win rate, gross/net P&L, estimated round-turn costs, and trade-close drawdown. The simulation enters at the confirmed signal candle close, assumes the stop is hit first when a later candle touches both stop and target, and marks any open trade to the final candle close. Slippage is not modeled, so results can be optimistic. Yahoo Finance 5-minute history may be delayed or incomplete; this is research data, not an execution feed.
 
 The backtest does not place orders. Keep testing in simulation and use a Topstep Practice account for any future API market-data checks. No live execution is implemented or enabled.
+
+
+## Bitcoin spot swing mode
+
+The main dashboard is now configured for BTC/USD spot analysis only. The Render scanner monitors BTC-USD on completed 1-hour, 4-hour, and daily candles.
+
+- BUY is long-only spot: requires a resistance breakout, a retest that holds, bullish rejection wick, a later close above the rejection candle high, EMA50 above EMA200, EMA20 above EMA50, RSI confirmation, and volume confirmation.
+- A BUY includes a reference entry, structural stop, and 2R / 3R take-profit levels.
+- SELL means a completed-candle support breakdown warning for spot holders to review exposure. It is not a short-selling instruction.
+- WAIT means no fully confirmed setup. The system does not chase extended candles.
+- The market overview includes daily price change, 7-day / 30-day change, high/low, RSI, EMA20/50/200, Alternative.me Fear & Greed, and CoinGecko BTC dominance when those public endpoints are available.
+- API endpoints: GET /api/bitcoin/analysis?interval=4h, GET /api/bitcoin/market, and GET /api/bitcoin/sentiment.
+
+**Data limitations:** BTC candles currently come from Yahoo Finance (BTC-USD) and are not a guaranteed real-time exchange feed. Validate feed freshness and candle completeness. Public sentiment/dominance endpoints can rate-limit or fail independently. The scanner sends push notifications only when valid VAPID keys are configured. No exchange connection, wallet access, order placement, or automated execution is implemented. Paper-test and validate signals before risking funds.
