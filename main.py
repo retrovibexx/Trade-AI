@@ -207,10 +207,10 @@ async def scan_loop():
                                 send_push({'title':f"{sig['side']} · {symbol}",'body':f"{interval} candle closed at {sig['close']:.5f}. UT Bot + EMA/RSI confirmation.",'tag':f"{symbol}-{interval}-{sig['time']}",'url':f"/?symbol={symbol}&interval={interval}"})
                 except Exception as exc: print(f'Scan failed {symbol} {interval}:',exc)
         try:
-            update_news_outcomes()
+            await asyncio.to_thread(update_news_outcomes)
             global _last_news_scan
             if int(time.time())-_last_news_scan >= 900:
-                try: ingest_bitcoin_news(limit=8)
+                try: await asyncio.to_thread(ingest_bitcoin_news,limit=8)
                 except Exception as news_exc: print('News intelligence scan failed:',news_exc)
                 _last_news_scan=int(time.time())
         except Exception as news_exc:
