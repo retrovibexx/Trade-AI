@@ -107,3 +107,17 @@ The main dashboard is now configured for BTC/USD spot analysis only. The Render 
 ### Alert delivery
 
 Push alerts require VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY. Optional email alerts use SMTP_HOST, SMTP_PORT (default 587), SMTP_USER, SMTP_PASSWORD, ALERT_EMAIL_FROM, and ALERT_EMAIL_TO. Set these values in Render Environment; never commit credentials. The service sends alerts only for newly detected completed-candle BUY or SELL signals.
+
+
+## BTC swing signals, position tracking, and news monitor
+
+The BTC analysis supports both directions:
+- **BUY / LONG:** breakout above resistance, retest hold, bullish rejection wick, and a later completed-candle close above the rejection high, with EMA, RSI, and volume filters.
+- **SHORT:** breakdown below support, failed retest from underneath, bearish rejection wick, and a later completed-candle close below the rejection low, with bearish EMA, RSI, and volume filters.
+- **WAIT:** no confirmed setup. All signals are generated from completed candles and are references, not orders.
+
+After manually placing a trade at your exchange, enter your actual fill price and tap **I entered this trade**. Trade-AI stores one open BTC position at a time and monitors its current price against your recorded stop and targets. It can show HOLD, CAUTION, or EXIT and send configured push/email alerts when the monitoring state changes. **EXIT is an instruction to review/close the position manually; Trade-AI does not place or close orders.** The close-tracking button only stops app tracking and does not close the exchange position.
+
+The Bitcoin news panel polls public RSS feeds from CoinDesk, Cointelegraph, and Bitcoin Magazine and tags headlines BULLISH / BEARISH / NEUTRAL using simple keyword matching. This is a rough headline classifier, not a fact-check, sentiment model, or causal prediction. News availability and RSS formats may change.
+
+Position state and alert state use the SQLite database. Configure a persistent Render disk if position tracking must survive service restarts/redeploys. The current app stores one shared BTC position for the service; do not use this single-user position tracker as a private multi-user account system.
