@@ -24,7 +24,7 @@ load_dotenv()  # Load local .env; .env is gitignored and must never be committed
 BASE=Path(__file__).parent
 DB=os.getenv('DATABASE_PATH','trade_ai.db')
 SYMBOLS=[x.strip() for x in os.getenv('SCAN_SYMBOLS','BTC-USD').split(',') if x.strip()]
-INTERVALS=[x.strip() for x in os.getenv('SCAN_INTERVALS','1h,4h,1d').split(',') if x.strip()]
+INTERVALS=[x.strip() for x in os.getenv('SCAN_INTERVALS','15m,1h,4h,1d').split(',') if x.strip()]
 SCAN_SECONDS=max(30,int(os.getenv('SCAN_SECONDS','300')))
 VAPID_PUBLIC=os.getenv('VAPID_PUBLIC_KEY','')
 VAPID_PRIVATE=os.getenv('VAPID_PRIVATE_KEY','')
@@ -92,7 +92,66 @@ _HISTORY_TTL = {'1m':30, '2m':30, '5m':45, '15m':60, '30m':90, '60m':120,
 _YAHOO_BACKOFF_UNTIL = 0.0
 _YAHOO_BACKOFF_SECONDS = 60
 
+def get_coinbase_history(interval:str):
+    """Fetch completed BTC-USD candles from Coinbase Exchange public market data."""
+    import urllib.parse, urllib.request
+    durations={'15m':900,'1h':3600,'4h':14400,'1d':86400}
+    if interval not in durations:
+        raise ValueError(f'Unsupported Coinbase BTC interval: {interval}')
+    now=int(time.time())
+    cache_key=('COINBASE','BTC-USD',interval)
+    with _HISTORY_LOCK:
+        cached=_HISTORY_CACHE.get(cache_key)
+        if cached and time.monotonic()-cached['fetched_at'] < 60:
+            return cached['data'].copy()
+
+    # Coinbase offers 15m, 1h and 1d candles. Build 4h bars from 1h bars.
+    source_granularity=3600 if interval=='4h' else durations[interval]
+    required=900 if interval=='4h' else 300
+    end_ts=(now//source_granularity)*source_granularity
+    start_ts=end_ts-required*source_granularity
+    rows=[]
+    cursor=start_ts
+    while cursor < end_ts:
+        chunk_end=min(end_ts,cursor+299*source_granularity)
+        params=urllib.parse.urlencode({
+            'granularity':source_granularity,
+            'start':datetime.fromtimestamp(cursor,timezone.utc).isoformat().replace('+00:00','Z'),
+            'end':datetime.fromtimestamp(chunk_end,timezone.utc).isoformat().replace('+00:00','Z')
+        })
+        url='https://api.exchange.coinbase.com/products/BTC-USD/candles?'+params
+        req=urllib.request.Request(url,headers={'Accept':'application/json','User-Agent':'TradeAI/1.0'})
+        with urllib.request.urlopen(req,timeout=12) as response:
+            batch=json.loads(response.read().decode())
+        if not isinstance(batch,list):
+            raise ValueError('Coinbase returned an invalid candle response.')
+        rows.extend(batch)
+        cursor=chunk_end
+
+    if not rows:
+        if cached:
+            return cached['data'].copy()
+        return pd.DataFrame()
+    frame=pd.DataFrame(rows,columns=['time','Low','High','Open','Close','Volume'])
+    frame=frame.drop_duplicates(subset=['time']).sort_values('time')
+    frame.index=pd.to_datetime(frame.pop('time'),unit='s',utc=True)
+    frame=frame.astype(float)
+    # Exclude the currently forming source candle.
+    frame=frame[frame.index.astype('int64')//10**9 + source_granularity <= now]
+    if interval=='4h':
+        frame=frame.resample('4h',label='left',closed='left').agg({
+            'Open':'first','High':'max','Low':'min','Close':'last','Volume':'sum'
+        }).dropna(subset=['Open','High','Low','Close'])
+        frame=frame[frame.index.astype('int64')//10**9 + 14400 <= now]
+    frame=frame.dropna(subset=['Open','High','Low','Close']).tail(300)
+    with _HISTORY_LOCK:
+        _HISTORY_CACHE[cache_key]={'data':frame.copy(),'fetched_at':time.monotonic()}
+    return frame.copy()
+
+
 def get_history(symbol:str, interval:str, period:Optional[str]=None):
+    if symbol == 'BTC-USD' and interval in ('15m','1h','4h','1d'):
+        return get_coinbase_history(interval)
     global _YAHOO_BACKOFF_UNTIL, _YAHOO_BACKOFF_SECONDS
     requested_period = period
     periods={'1m':'5d','2m':'5d','5m':'60d','15m':'60d','30m':'60d','60m':'60d','1h':'60d','4h':'180d','90m':'60d','1d':'2y'}
@@ -238,7 +297,7 @@ async def scan_loop():
                         analysis=analyze_btc_spot(df, interval)
                         if analysis.get('status') in ('BUY','SHORT'):
                             sig={'side':analysis['status'],'time':int(df.index[-1].timestamp()),'close':float(df['Close'].iloc[-1])}
-                            freshness={'1h':7200,'4h':28800,'1d':172800}.get(interval,28800)
+                            freshness={'15m':1800,'1h':7200,'4h':28800,'1d':172800}.get(interval,28800)
                             if int(time.time())-sig['time'] <= freshness and store_signal(symbol,interval,sig):
                                 if sig['side']=='BUY':
                                     details="Entry {:.2f}, SL {:.2f}, TP1 {:.2f}, TP2 {:.2f}".format(analysis['entry'],analysis['stop_loss'],analysis['take_profit_1'],analysis['take_profit_2'])
@@ -288,7 +347,7 @@ async def scan_loop():
             print('BTC position monitor failed:',exc)
         await asyncio.sleep(SCAN_SECONDS)
 
-ENABLE_BACKGROUND_SCAN=os.getenv('ENABLE_BACKGROUND_SCAN','false').lower() in ('1','true','yes')
+ENABLE_BACKGROUND_SCAN=os.getenv('ENABLE_BACKGROUND_SCAN','true').lower() in ('1','true','yes')
 
 @asynccontextmanager
 async def lifespan(app:FastAPI):
