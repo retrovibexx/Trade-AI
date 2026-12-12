@@ -130,3 +130,23 @@ Set OPENAI_API_KEY in Render to enable full-article LLM analysis (default NEWS_A
 For every new story, the app records a BTC reference price and measures 1h, 4h, 24h, and 7d reactions. At least 30 matured 24-hour outcomes and two outcome classes are required before the **Train from outcomes** button fits a TF-IDF/logistic-regression classifier. It learns associations from this app's collected sample; it is not causal proof or a reliable probability of future returns. Historical training starts cold and must collect sufficient data before it can train. Model persistence uses NEWS_MODEL_PATH on the Render disk.
 
 Endpoints: GET /api/bitcoin/news, GET /api/bitcoin/news/status, POST /api/bitcoin/news/refresh, and POST /api/bitcoin/news/train. No order execution is added.
+
+
+## Streamlit edition
+
+A separate Streamlit interface is included in `streamlit_app.py`. It reuses the same BTC breakout/retest engine, Coinbase candle source, EMA/RSI/volume filters, support/resistance calculations, position monitor, news intelligence, sentiment checks, and read-only YM strategy/backtest modules. The original FastAPI/PWA app remains unchanged.
+
+### Run locally
+```bash
+pip install -r requirements.txt
+streamlit run streamlit_app.py
+```
+
+### Deploy on Streamlit Community Cloud
+1. Create a new app at https://share.streamlit.io/.
+2. Select repository `retrovibexx/Trade-AI`, branch `main`.
+3. Set the main file path to `streamlit_app.py`.
+4. Deploy.
+
+### Streamlit scanning and alerts
+The dashboard refreshes in the active browser session and checks BTC timeframes every 5 minutes. Streamlit's periodic refresh runs while the session is active; it is not a guaranteed always-on background worker when nobody has the app open or when the hosting platform sleeps/restarts the app. Email alerts require the same SMTP environment variables documented above. The FastAPI/PWA version remains the better option for its existing browser push-notification workflow; Streamlit does not automatically inherit its service-worker push subscription UI. No exchange orders are placed by either version.
