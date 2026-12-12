@@ -13,8 +13,8 @@
   </div>
 </section>
 <section class="panel">
-  <div class="controls"><select id="interval"><option value="4h">4 hour · Swing</option><option value="1d">1 day · Trend</option><option value="1h">1 hour · Entry</option></select><button id="refresh">Refresh analysis</button><button class="primary" id="notify">Enable alerts</button></div>
-  <div id="chart" style="margin-top:12px"></div><div class="muted" id="lastbar" style="margin-top:8px">Waiting for chart data</div>
+  <div class="controls"><select id="interval"><option value="15m">15 minute · Entry</option><option value="1h">1 hour · Entry</option><option value="4h">4 hour · Swing</option><option value="1d">1 day · Trend</option><option value="1h">1 hour · Entry</option></select><button id="refresh">Refresh analysis</button><button class="primary" id="notify">Enable alerts</button></div>
+  <div id="chart" style="margin-top:12px"></div><div class="controls" style="margin-top:8px;gap:14px"><span class="muted">EMA 20 <b style="color:#f0c46c">━</b></span><span class="muted">EMA 50 <b style="color:#63a8ff">━</b></span><span class="muted">EMA 200 <b style="color:#c28cff">━</b></span><span class="muted">Volume bars below chart</span></div><div class="muted" id="lastbar" style="margin-top:8px">Waiting for chart data</div>
 </section>
 <section class="panel">
   <div class="signalhead"><div><div class="muted">TRADE-AI BTC SIGNAL</div><div id="signalStatus" class="status wait">WAIT</div></div><span class="pill" id="signalTimeframe">4H ANALYSIS</span></div>
@@ -40,7 +40,7 @@
   <div class="row"><span class="muted">Bitcoin dominance</span><b id="dominance">Loading…</b></div>
   <div class="row"><span class="muted">RSI (daily)</span><b id="dailyRsi">—</b></div>
   <div class="row"><span class="muted">EMA 20 / 50 / 200</span><b id="dailyEma">—</b></div>
-  <div class="source">Sentiment: Alternative.me. BTC dominance: CoinGecko. Market candles: Yahoo Finance BTC-USD. Provider availability and update delays may vary.</div>
+  <div class="source">Sentiment: Alternative.me. BTC dominance: CoinGecko. Market candles: Yahoo Finance BTC-USD. Data can be delayed; automatic refresh runs while this page is open.</div>
 </section>
 <section class="panel" id="positionPanel"><div class="signalhead"><b>My open BTC position</b><button id="closeTracking">Stop tracking</button></div><div id="positionDetails" class="notice" style="margin-top:8px">No open position recorded.</div></section>
 <section class="panel"><div class="signalhead"><b>Bitcoin News Intelligence</b><div class="controls"><button id="refreshNews">Refresh news</button><button id="trainNews">Train from outcomes</button></div></div><div class="notice" id="newsStatus">Connecting to news intelligence…</div><div class="notice" style="margin-top:6px">AI analysis is not a trading signal. It distinguishes reported facts from speculation and must be checked against BTC price, volume, and technical structure. Live AI analysis requires your own OpenAI API key and has separate API usage charges; a ChatGPT subscription does not include API billing.</div><div id="newsItems" style="margin-top:10px">Loading news analysis…</div></section>
