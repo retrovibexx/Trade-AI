@@ -1,6 +1,6 @@
-import asyncio, json, os, sqlite3, time
+import asyncio, json, os, sqlite3, time, smtplib
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timezone\nfrom email.message import EmailMessage
 from pathlib import Path
 from typing import Optional
 
@@ -133,6 +133,31 @@ def send_push(payload):
     except Exception as exc: print('Push delivery error:',exc)
 
 
+def send_email_alert(subject: str, body: str):
+    recipient=os.getenv('ALERT_EMAIL_TO','')
+    sender=os.getenv('ALERT_EMAIL_FROM','')
+    host=os.getenv('SMTP_HOST','')
+    username=os.getenv('SMTP_USER','')
+    password=os.getenv('SMTP_PASSWORD','')
+    if not all((recipient,sender,host,username,password)):
+        return
+    try:
+        message=EmailMessage()
+        message['Subject']=subject
+        message['From']=sender
+        message['To']=recipient
+        message.set_content(body)
+        port=int(os.getenv('SMTP_PORT','587'))
+        with smtplib.SMTP(host,port,timeout=15) as server:
+            server.ehlo()
+            server.starttls()
+            server.ehlo()
+            server.login(username,password)
+            server.send_message(message)
+    except Exception as exc:
+        print('Email alert delivery error:',exc)
+
+
 async def scan_loop():
     while True:
         for symbol in SYMBOLS:
@@ -149,7 +174,7 @@ async def scan_loop():
                                     details="Entry {:.2f}, SL {:.2f}, TP1 {:.2f}, TP2 {:.2f}".format(analysis['entry'],analysis['stop_loss'],analysis['take_profit_1'],analysis['take_profit_2'])
                                 else:
                                     details="Support breakdown near {:.2f}; review spot exposure.".format(analysis['support'])
-                                send_push({'title':sig['side']+' · BTC/USD','body':interval+': '+details,'tag':symbol+'-'+interval+'-'+str(sig['time']),'url':'/?symbol=BTC-USD&interval='+interval})
+                                send_push({'title':sig['side']+' · BTC/USD','body':interval+': '+details,'tag':symbol+'-'+interval+'-'+str(sig['time']),'url':'/?symbol=BTC-USD&interval='+interval})\n                                send_email_alert(sig['side']+' · Bitcoin spot ('+interval+')', details+'\\n\\n'+analysis.get('reason','')+'\\n\\nTrade-AI is signal-only; no order was placed.')
                     else:
                         signals,_=utbot(df)
                         if signals:
@@ -176,7 +201,7 @@ def manifest(): return FileResponse(BASE/'static'/'manifest.webmanifest',media_t
 @app.get('/icon.svg')
 def icon(): return FileResponse(BASE/'static'/'icon.svg',media_type='image/svg+xml')
 @app.get('/api/health')
-def health(): return {'ok':True,'symbols':SYMBOLS,'intervals':INTERVALS,'push_configured':bool(VAPID_PUBLIC and VAPID_PRIVATE)}
+def health(): return {'ok':True,'symbols':SYMBOLS,'intervals':INTERVALS,'push_configured':bool(VAPID_PUBLIC and VAPID_PRIVATE),'email_configured':bool(os.getenv('ALERT_EMAIL_TO') and os.getenv('ALERT_EMAIL_FROM') and os.getenv('SMTP_HOST') and os.getenv('SMTP_USER') and os.getenv('SMTP_PASSWORD'))}
 @app.get('/api/candles')
 def candles(symbol:str='SPY',interval:str='15m'):
     try:
